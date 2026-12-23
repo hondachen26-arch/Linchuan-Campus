@@ -47,6 +47,44 @@ const dir='../build/outdoor/'
    }
    await p.keyboard.press('Escape');await p.click('#boardPrompt');await p.click('#browse')
    await p.waitForSelector('#messages .envelope')
+   if(shared){
+    const visitor=await browser.newContext()
+    const post=(action,data)=>visitor.request.post(url+'api/messages',{data:{p_token:'b'.repeat(64),p_action:action,p_data:data}})
+    const [row]=await (await post('list',{offset:0})).json()
+    assert.equal(row.mine,false)
+    assert.equal((await post('delete',{id:row.id})).status(),404)
+    await visitor.close()
+   }
+   async function submit(i){
+    await p.click('#compose')
+    await p.click('#years button:last-child')
+    await p.fill('[name=group]','9班')
+    await p.fill('[name=teacher]','老师')
+    await p.check('[name=anon]')
+    await p.fill('[name=message]','留言'+i)
+    await p.click('#publish')
+   }
+   await submit(2);await p.waitForSelector('#messages button:nth-child(2)')
+   await submit(3);await p.waitForSelector('#messages button:nth-child(3)')
+   await submit(4);await p.waitForFunction(()=>document.querySelector('#letterStatus').innerText.includes('已满'))
+   await p.click('#mine')
+   await p.waitForSelector('#messages button:nth-child(3)')
+   await p.click('#messages button:nth-child(3)')
+   p.once('dialog',d=>d.dismiss())
+   await p.click('#deleteLetter')
+   assert(await p.isVisible('#reading'))
+   p.once('dialog',d=>d.accept())
+   await p.click('#deleteLetter')
+   await p.waitForFunction(()=>document.querySelectorAll('#messages button').length===2)
+   await submit(4)
+   await p.waitForSelector('#messages button:nth-child(3)')
+   if(!shared){
+    await p.evaluate(()=>localStorage.setItem('linchuan-alumni-v1',JSON.stringify([{year:10,group:'旧班级',teacher:'老师',message:'旧留言'}])))
+    await p.keyboard.press('Escape');await p.click('#boardPrompt');await p.click('#mine')
+    await cover.click()
+    assert.equal(await p.innerText('#reading p'),'旧留言')
+    assert(await p.isVisible('#deleteLetter'))
+   }
    await p.close();console.log(shared?'shared passed':'offline passed')
   }
  }finally{server.kill();await browser.close()}

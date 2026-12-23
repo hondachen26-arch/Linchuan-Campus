@@ -1,9 +1,14 @@
+import {campusClock} from './campus-clock.js'
 import {alumniBoard} from './alumni.js'
 import {makePlayer} from './avatar.js'
 import * as T from 'three'
 import {makeScene,unpack} from './scene.js'
 const $=id=>document.getElementById(id), canvas=$('world')
 const icons={
+ leaf:'M20 3C17 6 9 3 5 9a7 7 0 0 0 10 9c5-3 5-10 5-15ZM3 21 14 10',
+ clock:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2',
+ bell:'M5 10a7 7 0 0 1 14 0c0 5 2 5 2 7H3c0-2 2-2 2-7M10 20q2 3 4 0M12 2v1',
+ expand:'M6 9l6 6 6-6',
  school:'M2 9l10-6 10 6M4 9v11m4-9v9m4-9v9m4-9v9m4-11v11M2 20h20',
  fold:'M5 9l7 7 7-7',
  search:'M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0M16 16l6 6',
@@ -18,6 +23,7 @@ const icons={
  tour:'M9 7l8 5-8 5zM22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
  full:'M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3',
  unfull:'M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3',
+ rotate:'M16.5 3.5l3 3-3 3M4 11V8a2 2 0 0 1 2-2h13M7.5 20.5l-3-3 3-3M20 13v3a2 2 0 0 1-2 2H5',
  frontDoor:'M13 4h3a2 2 0 0 1 2 2v14M2 20h20M13 4l-7 2v14l7-2V4M10 12h.01',
  backDoor:'M11 4H8a2 2 0 0 0-2 2v14M2 20h20M11 4l7 2v14l-7-2V4M14 12h.01',
  bulb:'M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.7.6 1 1.4 1 2.3h6c0-.9.3-1.7 1-2.3A7 7 0 0 0 12 2',
@@ -31,8 +37,28 @@ const pi=Math.PI,clamp=T.MathUtils.clamp,V=T.Vector3
 let timer
 function toast(s){clearTimeout(timer);$('tip').textContent=s;$('tip').style.opacity=1;timer=setTimeout(()=>$('tip').style.opacity=0,2700)}
 async function start(){
- const grid=new Uint8Array(await unpack(mask))
- const {scene,camera,renderer,buildings,surfaces,pillars,classrooms,hall,light,draw}=await makeScene(canvas)
+ if(window.__campusHit)document.documentElement.classList.add('cached-open')
+ const loadText=$('loadText'),loadFill=document.querySelector('#loadBar span')
+ const setLoad=(stage,loaded=0,total=0)=>{
+  if(stage==='download'){
+   if(total>0){
+    const pct=Math.min(100,Math.round(loaded/total*100))
+    if(loadText)loadText.textContent=`正在载入上顿渡校区… ${pct}% (${(loaded/1048576).toFixed(1)}/${(total/1048576).toFixed(1)} MB)`
+    if(loadFill)loadFill.style.width=pct+'%'
+   }else{
+    if(loadText)loadText.textContent='正在载入上顿渡校区…'
+    if(loadFill)loadFill.style.width='35%'
+   }
+  }else if(stage==='build'){
+   if(loadText)loadText.textContent='正在构建三维校园…'
+   if(loadFill)loadFill.style.width='100%'
+  }
+ }
+ const [gridBuf,{scene,camera,renderer,buildings,surfaces,pillars,classrooms,hall,light,draw,wardrobe,setSeason}]=await Promise.all([
+  unpack(mask),
+  makeScene(canvas,setLoad),
+ ])
+ const grid=new Uint8Array(gridBuf)
  const all=[['ALL','全校总览',0,107],...plan.spots,['GARDEN','校训花坛',104,279],['LAKE','北湖凉亭',-65,-40],['POND','南湖折桥',-16.5,278.0],['YARD','楼间花坛',17,175],['NET','球场围网',-91,224.4]]
  const byId=Object.fromEntries(all.map(s=>[s[0],s]))
  const path=['ALL','GATE','GARDEN','HALL','STATUE','TEACH_E1','INFO','CANTEEN','LAKE','GYM','TRACK','TEACH_W2','POND','ADMIN']
@@ -99,7 +125,7 @@ async function start(){
  let current='ALL',walking=false,tour=false,paused=matchMedia('(prefers-reduced-motion)').matches,labels=true,night=0
  let eyeOffset=null,pendingYaw=0,pendingTilt=0
  let yaw=.43,tilt=.72,dist=550,focus=new V(),clock=0,travel=0,stepGoal=null,transition,keys={},joy=[0,0]
- const player=makePlayer(scene),roles=['boy','girl','baby']
+ const player=makePlayer(scene,wardrobe),roles=['boy','girl','baby']
  let steer=0
  let firstPerson=false,followDistance=Infinity
  const eyePitch=.06
@@ -109,46 +135,48 @@ async function start(){
  const wasdScale=.6
  // Corridor meshes batch several floors by material. Keep separate face bounds
  // for their slabs, rails and posts instead of filling the entire building.
- const walls=new Map(),connBounds=[],point=new V()
- // Index vertical brick faces by 4 m cells, preserving actual doorway gaps.
+ // Deferred until walking or camera collision checks are actually needed.
+ const walls=new Map(),connBounds=[],cameraParts=new Map(),point=new V()
  const wallCell=(x,z)=>Math.floor(x/4)*1024+Math.floor(z/4)
- for(const {geometry:g,material,userData:{id}} of buildings){
-  if(!g.boundingBox)g.computeBoundingBox()
-  if(/^(陶砖|砖红|连廊深红砖|楼梯间陶砖隔墙)$/.test(material.name)){
-   const p=g.attributes.position,index=g.index
-   for(let i=0;i<(index?index.count:p.count);i+=3){
-    const face=new T.Triangle()
-    if(index)face.setFromAttributeAndIndices(p,index.getX(i),index.getX(i+1),index.getX(i+2))
-    else face.setFromAttributeAndIndices(p,i,i+1,i+2)
-    const {a,b,c}=face
-    if(Math.max(a.y,b.y,c.y)-Math.min(a.y,b.y,c.y)<.45||Math.abs(face.getNormal(point).y)>.05)continue
-    const box=new T.Box3().setFromPoints([a,b,c]).expandByScalar(.36)
-    for(let x=Math.floor(box.min.x/4);x<=Math.floor(box.max.x/4);x++)
-     for(let z=Math.floor(box.min.z/4);z<=Math.floor(box.max.z/4);z++){
-      const key=wallCell(x*4,z*4)
-      if(!walls.has(key))walls.set(key,[])
-      walls.get(key).push(face)
-     }
+ let walkDataReady=false
+ function ensureWalkData(){
+  if(walkDataReady)return
+  walkDataReady=true
+  for(const {geometry:g,material,userData:{id}} of buildings){
+   if(!g.boundingBox)g.computeBoundingBox()
+   if(/^(陶砖|砖红|连廊深红砖|楼梯间陶砖隔墙)$/.test(material.name)){
+    const p=g.attributes.position,index=g.index
+    for(let i=0;i<(index?index.count:p.count);i+=3){
+     const face=new T.Triangle()
+     if(index)face.setFromAttributeAndIndices(p,index.getX(i),index.getX(i+1),index.getX(i+2))
+     else face.setFromAttributeAndIndices(p,i,i+1,i+2)
+     const {a,b,c}=face
+     if(Math.max(a.y,b.y,c.y)-Math.min(a.y,b.y,c.y)<.45||Math.abs(face.getNormal(point).y)>.05)continue
+     const box=new T.Box3().setFromPoints([a,b,c]).expandByScalar(.36)
+     for(let x=Math.floor(box.min.x/4);x<=Math.floor(box.max.x/4);x++)
+      for(let z=Math.floor(box.min.z/4);z<=Math.floor(box.max.z/4);z++){
+       const key=wallCell(x*4,z*4)
+       if(!walls.has(key))walls.set(key,[])
+       walls.get(key).push(face)
+      }
+    }
    }
+   if(id.startsWith('CONN_'))connBounds.push(g.boundingBox.clone().expandByScalar(.32))
   }
-  if(id.startsWith('CONN_'))connBounds.push(g.boundingBox.clone().expandByScalar(.32))
- }
- // Keep contiguous triangles together for fast camera & flight collision checks.
- // Only spatial bounding ranges are added: zero extra draw calls or vertex copies.
- const cameraParts=new Map()
- for(const mesh of buildings){
-  const g=mesh.geometry
-  if(!g.index||g.index.count<1500||mesh.material.name==='楼梯不锈钢')continue
-  const parts=[],p=g.attributes.position
-  for(let i=0;i<g.index.count;i+=384){
-   const end=Math.min(i+384,g.index.count),box=new T.Box3()
-   for(let j=i;j<end;j++)box.expandByPoint(point.fromBufferAttribute(p,g.index.getX(j)))
-   const part=new T.BufferGeometry()
-   part.setAttribute('position',p);part.setIndex(g.index);part.setDrawRange(i,end-i)
-   part.boundingBox=box;part.boundingSphere=box.getBoundingSphere(new T.Sphere())
-   parts.push(new T.Mesh(part,mesh.material))
+  for(const mesh of buildings){
+   const g=mesh.geometry
+   if(!g.index||g.index.count<1500||mesh.material.name==='楼梯不锈钢')continue
+   const parts=[],p=g.attributes.position
+   for(let i=0;i<g.index.count;i+=384){
+    const end=Math.min(i+384,g.index.count),box=new T.Box3()
+    for(let j=i;j<end;j++)box.expandByPoint(point.fromBufferAttribute(p,g.index.getX(j)))
+    const part=new T.BufferGeometry()
+    part.setAttribute('position',p);part.setIndex(g.index);part.setDrawRange(i,end-i)
+    part.boundingBox=box;part.boundingSphere=box.getBoundingSphere(new T.Sphere())
+    parts.push(new T.Mesh(part,mesh.material))
+   }
+   cameraParts.set(mesh,parts)
   }
-  cameraParts.set(mesh,parts)
  }
  // The handrails flank the gap between each pair of parallel flights.
  // Keep the whole body clear, including at the bends on the landings.
@@ -165,6 +193,7 @@ async function start(){
  }
  const bodyBox=new T.Box3()
  function hitsWall(x,y,z){
+  ensureWalkData()
   point.set(x,y,z)
   if(dividers.some(box=>box.containsPoint(point)))return true
   bodyBox.min.set(x-.285,y+.28,z-.285)
@@ -179,6 +208,7 @@ async function start(){
  const flyBox=new T.Box3(),flyTri=new T.Triangle(),flyV0=new V(),flyV1=new V(),flyV2=new V()
  const downRay=new T.Raycaster(new V(),new V(0,-1,0)),upRay=new T.Raycaster(new V(),new V(0,1,0)),vHits=[]
  function hitsAir(x,y,z){
+  ensureWalkData()
   flyBox.min.set(x-.28,y+.14,z-.28)
   flyBox.max.set(x+.28,y+1.18,z+.28)
   if(classrooms?.hitsFurniture(x,y,z)||hall?.hitsFurniture(x,y,z))return true
@@ -212,6 +242,7 @@ async function start(){
   return false
  }
  function raycastAir(ray){
+  ensureWalkData()
   vHits.length=0
   for(const mesh of buildings){
    if(skipAirMat.test(mesh.material.name))continue
@@ -256,13 +287,29 @@ async function start(){
  }
  for(const b of padButtons){
   const code=b.dataset.key
+  b.oncontextmenu=e=>e.preventDefault()
   b.onpointerdown=e=>{
+   if(e.pointerType!=='mouse'){
+    e.preventDefault()
+    if(tour)stop()
+    if(held.has(code)){held.delete(code);b.classList.remove('active')}
+    else{
+     if(code==='KeyQ'||code==='KeyE'){
+      const opp=code==='KeyQ'?'KeyE':'KeyQ'
+      held.delete(opp)
+      document.querySelector(`#pad button[data-key="${opp}"]`)?.classList.remove('active')
+     }
+     held.add(code);b.classList.add('active')
+    }
+    return
+   }
    if(e.button!==0)return
    if(tour)stop()
    b.setPointerCapture(e.pointerId);held.add(code);b.classList.add('active')
   }
-  b.onlostpointercapture=()=>{held.delete(code);b.classList.remove('active')}
+  b.onlostpointercapture=e=>{if(e.pointerType==='mouse'){held.delete(code);b.classList.remove('active')}}
  }
+ $('controls').oncontextmenu=e=>e.preventDefault()
  $('fold').onclick=()=>{
   const closed=$('controls').classList.toggle('folded')
   const label=closed?'展开操作栏':'收起操作栏'
@@ -275,8 +322,8 @@ async function start(){
   const actions=Array.from($('skills').children).filter(b=>!b.hidden)
   $('actionHint').textContent=walking?actions.map(b=>b.querySelector('kbd').textContent+' '+b.firstChild.textContent.trim()).join('   ·   '):''
   const move=ride?'W S 前后  ·  A D 转向':'W A S D 移动'
-  const look=walking?'移动鼠标环顾':'拖动环顾'
-  $('moveHint').textContent=tour?'自动巡游   ·   拖动退出':[move,look,...(!walking||air?['Q 下降 / E 上升']:[]),'Shift 加速'].join('   ·   ')
+  const look=document.pointerLockElement===canvas?'移动鼠标环顾 · Alt 释放鼠标':'左键点击场景环顾 · Alt 释放鼠标'
+  $('moveHint').textContent=tour?'自动巡游   ·   点击场景退出':[move,look,...(!walking||air?['Q 下降 / E 上升']:[]),'Shift 加速'].join('   ·   ')
  }
  function skills(){
   $('controls').classList.toggle('vertical',!walking||air)
@@ -289,7 +336,7 @@ async function start(){
   $('soar').querySelector('span').textContent=landing?'降落中':air?'降落':'飞行'
   $('front').firstChild.textContent=front?'看背面 ':'看正面 '
   hints()
-  for(const [id,on] of Object.entries({ride,jump:jumpY>.01,soar:air,front,laugh:laugh>0}))$(id).classList.toggle('active',on)
+  for(const [id,on] of Object.entries({ride,jump:jumpVy>0||jumpY>0,soar:air,front,laugh:laugh>0}))$(id).classList.toggle('active',on)
  }
  function beginLanding(){
   air=false;startHeight=focus.y;verticalTime=0
@@ -323,7 +370,7 @@ async function start(){
  }
  $('ride').onclick=()=>{if(role!==2&&!landing){ride=!ride;if(ride)jumpY=jumpVy=landRecoil=0;heading=yaw;steer=0;stepGoal=null;skills()}}
  $('jump').onclick=()=>{
-  if(role===2||ride||landing||air||jumpY>.001)return
+  if(!walking||role===2||ride||landing||air||jumpY>0||jumpVy>0)return
   jumpVy=5.4;landRecoil=0;skills()
  }
  $('viewMode').onclick=()=>{
@@ -342,13 +389,29 @@ async function start(){
   if(air){beginLanding();return}
   air=true;stepGoal=null;startHeight=focus.y;verticalTime=0;skills()
  }
+ let forceLand=false,pseudoFull=false
+ const isCoarse=()=>matchMedia('(pointer:coarse)').matches
+ const vpW=()=>Math.round(window.visualViewport?.width||innerWidth)
+ const vpH=()=>Math.round(window.visualViewport?.height||innerHeight)
+ const isSimLand=()=>forceLand&&vpH()>vpW()
+ const viewW=()=>isSimLand()?vpH():vpW()
+ const viewH=()=>isSimLand()?vpW():vpH()
+ const toViewXY=(cx,cy)=>isSimLand()?[cy,vpW()-cx]:[cx,cy]
+ const toViewDelta=(dx,dy)=>isSimLand()?[dy,-dx]:[dx,dy]
+ const fsEl=()=>document.fullscreenElement||document.webkitFullscreenElement
+ const canNativeFs=()=>!!(document.fullscreenEnabled||document.webkitFullscreenEnabled)
  camera.rotation.order='YXZ'
  let fullRatio,frameMs=16,lastMotion=-Infinity
  const previousCamera=new T.Matrix4()
  function resize(){
-  camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix()
-  fullRatio=Math.min(devicePixelRatio,1.55,Math.sqrt(2150000/Math.max(1,innerWidth*innerHeight)))
-  renderer.setDrawingBufferSize(innerWidth,innerHeight,fullRatio)
+  const sim=isSimLand()
+  document.body.classList.toggle('sim-landscape',sim)
+  const w=viewW(),h=viewH()
+  document.documentElement.style.setProperty('--sim-w',w+'px')
+  document.documentElement.style.setProperty('--sim-h',h+'px')
+  camera.aspect=w/h;camera.updateProjectionMatrix()
+  fullRatio=Math.min(devicePixelRatio,1.55,Math.sqrt(2150000/Math.max(1,w*h)))
+  renderer.setDrawingBufferSize(w,h,fullRatio)
  }
  // On a slow device reduce only the 3D buffer while moving. Keep the UI sharp
  // and avoid reallocating buffers on every frame of a drag.
@@ -364,10 +427,12 @@ async function start(){
   }else if(!pointers.size&&t-lastMotion>450&&renderer.getPixelRatio()!==fullRatio)renderer.setPixelRatio(fullRatio)
  }
  resize();window.onresize=()=>{
-  stick.onpointercancel();releasePad()
+  stick.onpointercancel()
   const fit=!walking&&!eyeOffset&&current==='ALL'&&dist===Math.max(648,594/camera.aspect)
-  resize();if(fit)dist=Math.max(648,594/camera.aspect)
+  resize();syncOrientUI();if(fit)dist=Math.max(648,594/camera.aspect)
  }
+ window.visualViewport?.addEventListener('resize',()=>window.onresize())
+ window.addEventListener('orientationchange',()=>setTimeout(()=>window.onresize(),120))
  function modes(){
   $('ui').classList.toggle('walking',walking)
   hints()
@@ -375,6 +440,8 @@ async function start(){
   $('spot').textContent=byId[current][1];$('number').textContent=String(all.indexOf(byId[current])+1).padStart(2,'0')
  }
  function visit(id,foot=false,pt=null,smooth=true){
+  if(foot)ensureWalkData()
+  releasePad()
   eyeOffset=null;pendingYaw=pendingTilt=bodyOffset=0
   const fromDist=walking?chase*range:dist
   flight.lift=flight.rise=flight.speed=flight.bank=0
@@ -478,6 +545,7 @@ async function start(){
  // The ground walk mask cannot represent overhead stairs or multiple floors.
  const boom=new T.Raycaster(),hits=[]
  function clearDistance(origin,offset,length){
+  ensureWalkData()
   boom.set(origin,offset);boom.far=length+.3
   for(const mesh of buildings){
    // Thin balusters otherwise retract the camera at every post.
@@ -591,14 +659,14 @@ async function start(){
    }else bodyOffset=0
    if(role!==2&&!ride&&!air&&!landing){
     if(jumpY>0||jumpVy>0){
-     jumpVy-=19.0*dt
-     let nextJ=jumpY+jumpVy*dt
+     let nextJ=jumpY+jumpVy*dt-9.5*dt*dt
+     jumpVy-=19*dt
      if(jumpVy>0){
       const {ceiling}=flightLimits(focus.x,focus.z,focus.y+jumpY)
       const maxJ=Math.max(0,ceiling-focus.y)
       if(nextJ>=maxJ){nextJ=maxJ;jumpVy=0}
      }
-     if(nextJ<=0){
+     if(nextJ<=0&&jumpVy<=0){
       jumpY=0;jumpVy=0;landRecoil=1;skills()
      }else jumpY=nextJ
     }
@@ -635,7 +703,7 @@ async function start(){
    const offset=new V(0,0,1).applyQuaternion(camera.quaternion)
    const sprintCam=!!(walking&&(keys.ShiftLeft||keys.ShiftRight)&&!ride&&!air&&!landing&&!laugh&&(keys.KeyW||keys.KeyS||keys.KeyA||keys.KeyD))
    chase=T.MathUtils.damp(chase,role===2?(laugh?3.64:4.15+.72*flight.speed+(sprintCam?.45:0)):ride?5.6:4.85+(sprintCam?.45:0),11,dt)
-   let length=chase*range*(innerHeight<690&&innerHeight>540?1.16:1)
+   let length=chase*range*(viewH()<690&&viewH()>540?1.16:1)
    camera.position.y+=bodyOffset+jumpY*.55+(role===2?1.02:1.34)
    length=clearDistance(camera.position,offset,length)
    // Retract immediately; ease back out after clearing the obstacle.
@@ -656,30 +724,47 @@ async function start(){
  }
  const ray=new T.Raycaster(),pointers=new Map()
  function pick(e){
-  ray.setFromCamera({x:e.clientX/innerWidth*2-1,y:1-e.clientY/innerHeight*2},camera)
+  const [vx,vy]=toViewXY(e.clientX,e.clientY)
+  ray.setFromCamera({x:vx/viewW()*2-1,y:1-vy/viewH()*2},camera)
   return ray.intersectObjects([...surfaces,...buildings],false)[0]
  }
  let freeLook=false
- function lockWalk(){
-  if(!walking||!matchMedia('(any-pointer:fine)').matches)return
+ function lockView(){
+  if(freeLook)return
+  stop()
+  document.activeElement?.blur()
   freeLook=true
-  const fallback=()=>{if(freeLook)toast('移动鼠标转向 · Esc 释放鼠标')}
-  if(canvas.requestPointerLock)canvas.requestPointerLock()?.catch(fallback)
-  else fallback()
+  try{
+   if(!canvas.requestPointerLock)return lockFailed()
+   canvas.requestPointerLock()?.catch(lockFailed)
+  }catch{lockFailed()}
  }
+ function lockFailed(){
+  if(!freeLook||document.pointerLockElement===canvas)return
+  freeLook=false
+  toast('未能锁定鼠标，请允许浏览器锁定指针后重新点击场景')
+ }
+ document.addEventListener('pointerlockerror',lockFailed)
  document.addEventListener('pointerlockchange',()=>{
-  if(!document.pointerLockElement){
+  if(document.pointerLockElement!==canvas){
    freeLook=false;pointers.clear();pendingYaw=pendingTilt=0
-  }else if(walking&&!freeLook)unlock()
+  }else if(!freeLook)unlock()
+  hints()
  })
  document.addEventListener('mousemove',e=>{
-  if(!walking||!freeLook||document.querySelector('dialog[open]'))return
-  if(document.pointerLockElement!==canvas&&e.target!==canvas)return
-  pendingYaw-=e.movementX*.005
-  pendingTilt+=e.movementY*.004
+  if(!freeLook||document.pointerLockElement!==canvas||document.querySelector('dialog[open]'))return
+  const dx=e.movementX,dy=e.movementY
+  if(!walking&&(e.buttons&2)){
+   panBy(-(dx*Math.cos(yaw)+dy*Math.sin(yaw))*dist/viewH(),(dx*Math.sin(yaw)-dy*Math.cos(yaw))*dist/viewH())
+   return
+  }
+  if(!walking&&!eyeOffset)eyeOffset=camera.position.clone().sub(focus)
+  pendingYaw-=dx*(walking?.005:.0015)
+  pendingTilt+=dy*(walking?.004:-.00125)
  })
  function unlock(){
   freeLook=false
+  pendingYaw=pendingTilt=0
   if(document.pointerLockElement===canvas)document.exitPointerLock()
  }
  let drag=false,lastTap=0,oldGap=0
@@ -693,41 +778,34 @@ async function start(){
  canvas.onwheel=e=>{stop();zoom(Math.exp(e.deltaY*.001))}
  canvas.oncontextmenu=e=>e.preventDefault()
  canvas.onpointerdown=e=>{
-  if(walking&&e.pointerType==='mouse'){
-   if(!freeLook&&e.button===0){lockWalk();if(freeLook)return}
-   if(freeLook){
-    if(e.button===2&&role===2)$('laugh').click()
-    if(e.button===0&&primary302)interact302(primary302)
-    return
+  if(e.pointerType==='mouse'){
+   if(!freeLook){
+    if(e.button===0&&!e.altKey)lockView()
+   }else if(document.pointerLockElement===canvas){
+    if(walking&&e.button===2&&role===2)$('laugh').click()
+    if(walking&&e.button===0&&primary302)interact302(primary302)
    }
+   return
   }
   stop();canvas.setPointerCapture(e.pointerId);pointers.set(e.pointerId,e);drag=pointers.size>1;oldGap=0
  }
+ canvas.ondblclick=e=>{
+  if(walking||!freeLook||document.pointerLockElement!==canvas||e.sourceCapabilities?.firesTouchEvents)return
+  const hit=pick(e)
+  if(hit)visit(current,true,[hit.point.x,hit.point.z])
+ }
  canvas.onpointermove=e=>{
   const p=pointers.get(e.pointerId);if(!p)return
-  const locked=document.pointerLockElement===canvas
-  const dx=locked?e.movementX:e.clientX-p.clientX,dy=locked?e.movementY:e.clientY-p.clientY
+  const [dx,dy]=toViewDelta(e.clientX-p.clientX,e.clientY-p.clientY)
   if(!drag&&Math.hypot(dx,dy)<3)return
-  if(!drag&&!walking&&e.pointerType==='mouse'&&(e.buttons&1)&&canvas.requestPointerLock){
-   // Relative motion allows continuous turns past the screen edge.
-   canvas.requestPointerLock()?.then(()=>{if(!pointers.has(e.pointerId))unlock()}).catch(()=>{})
-  }
   pointers.set(e.pointerId,e);drag=true
   if(pointers.size>1){
    const [a,b]=pointers.values(),gap=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)
    if(oldGap&&gap)zoom(oldGap/gap);oldGap=gap;return
   }
-  const leftMouse=e.pointerType==='mouse'&&(e.buttons&1)
-  if(!walking&&(e.buttons&2)){
-   const k=dist/innerHeight
-   panBy(-k*(dx*Math.cos(yaw)+dy*Math.sin(yaw)),k*(dx*Math.sin(yaw)-dy*Math.cos(yaw)))
-  }else if(leftMouse){
-   if(!walking&&!eyeOffset)eyeOffset=camera.position.clone().sub(focus)
-   pendingYaw-=dx*(walking?.005:.0015)
-   pendingTilt+=dy*(walking?.004:-.00125)
-  }else if(walking){
+  if(walking){
    yaw-=dx*.005;tilt=clamp(tilt+dy*.004,-1.25,firstPerson?1.55:1.27)
-  }else if(e.pointerType==='mouse'||eyeOffset){
+  }else if(eyeOffset){
    // Keep the eye fixed relative to the pan anchor; rotate only the view.
    if(!eyeOffset)eyeOffset=camera.position.clone().sub(focus)
    yaw-=dx*.0012
@@ -739,12 +817,13 @@ async function start(){
  canvas.onlostpointercapture=e=>{if(!document.pointerLockElement)pointers.delete(e.pointerId)}
  canvas.onpointercancel=e=>{pointers.delete(e.pointerId);unlock()}
  canvas.onpointerup=e=>{
-  if(walking&&freeLook&&e.pointerType==='mouse')return
+  if(e.pointerType==='mouse')return
   pointers.delete(e.pointerId);unlock()
   if(!drag&&walking&&role===2&&e.button===2)$('laugh').click()
   if(drag||e.button!==0)return
   if(rm302&&rm302.inZone(walking?focus:camera.position)){
-   ray.setFromCamera({x:e.clientX/innerWidth*2-1,y:1-e.clientY/innerHeight*2},camera)
+   const [vx,vy]=toViewXY(e.clientX,e.clientY)
+   ray.setFromCamera({x:vx/viewW()*2-1,y:1-vy/viewH()*2},camera)
    const hit302=rm302.pick(ray)
    if(hit302&&rm302UI.some(u=>u.item.id===hit302&&u.near)){interact302(hit302);return}
   }
@@ -756,10 +835,13 @@ async function start(){
   lastTap=performance.now()
  }
  const stick=$('stick')
- stick.onpointerdown=e=>{stick.setPointerCapture(e.pointerId);stick.onpointermove(e)}
+ stick.oncontextmenu=e=>e.preventDefault()
+ stick.onpointerdown=e=>{e.preventDefault();stick.setPointerCapture(e.pointerId);stick.onpointermove(e)}
  stick.onpointermove=e=>{
   if(!stick.hasPointerCapture(e.pointerId))return
-  let box=stick.getBoundingClientRect(),x=e.clientX-box.x-50,y=e.clientY-box.y-50,l=Math.max(32,Math.hypot(x,y))
+  let box=stick.getBoundingClientRect()
+  const [x,y]=toViewDelta(e.clientX-(box.left+box.width/2),e.clientY-(box.top+box.height/2))
+  let l=Math.max(32,Math.hypot(x,y))
   joy=[x/l,y/l];stick.firstChild.style.transform='translate('+joy[0]*32+'px,'+joy[1]*32+'px)'
  }
  stick.onpointerup=stick.onpointercancel=()=>{joy=[0,0];stick.firstChild.style.transform='none'}
@@ -784,12 +866,12 @@ async function start(){
   marks.push({b,id,v:new V(x,h,z),half:24+name.length*6})
  }
  function tag(){
-  const rects=[]
+  const w=viewW(),h=viewH(),rects=[]
   for(const {b,id,v,half} of marks){
    if(!labels||walking||transition||dist>290&&!['GYM','GATE','TRACK','INFO','TEACH_W2','HALL','DORM_02','B_N','EAST_GATE'].includes(id))continue
    if(dist<290&&focus.distanceTo(v)>dist*.65)continue
-   const p=v.clone().project(camera),x=(p.x+1)*innerWidth/2,y=(1-p.y)*innerHeight/2-12
-   if(Math.abs(p.z)>1||x<half||x>innerWidth-half-(innerWidth<=850&&y<294?65:0)||y<105||y>innerHeight-120||x>innerWidth-190&&y>innerHeight-200)continue
+   const p=v.clone().project(camera),x=(p.x+1)*w/2,y=(1-p.y)*h/2-12
+   if(Math.abs(p.z)>1||x<half||x>w-half-(w<=850&&y<294?65:0)||y<105||y>h-120||x>w-190&&y>h-200)continue
    if(rects.some(([a,b,r])=>Math.abs(a-x)<half+r&&Math.abs(b-y)<51))continue
    rects.push([x,y,half,b])
    b.style.transform='translate3d('+x+'px,'+y+'px,0) translate(-50%,-100%)'
@@ -800,23 +882,29 @@ async function start(){
  const chart=document.createElement('canvas');chart.width=1120;chart.height=1100
  const ctx=chart.getContext('2d')
  ctx.scale(2,2);ctx.translate(280,170)
- ctx.fillStyle='#dbe6d8';ctx.fillRect(-280,-170,560,550)
- function line(points,color,w=0){
-  ctx.beginPath();for(let p of points)ctx.lineTo(...p)
-  if(w){ctx.strokeStyle=color;ctx.lineWidth=w;ctx.stroke()}else{ctx.fillStyle=color;ctx.fill()}
+ const mapColors={spring:['#dbe6d8','#b3cf9e','#79b883'],autumn:['#f0e7d7','#e1c78e','#cb9e52'],winter:['#e1ebf1','#f6fbff','#c5d7e6']}
+ let mapBase
+ function paintMap(season){
+  const [base,lawn,field]=mapColors[season]||mapColors.spring
+  mapBase=base
+  ctx.fillStyle=base;ctx.fillRect(-280,-170,560,550)
+  function line(points,color,w=0){
+   ctx.beginPath();for(let p of points)ctx.lineTo(...p)
+   if(w){ctx.strokeStyle=color;ctx.lineWidth=w;ctx.stroke()}else{ctx.fillStyle=color;ctx.fill()}
+  }
+  line(plan.boundary,lawn)
+  line([[-200,344],[260,344]],'#fffbed',20)
+  for(const p of plan.paths)line(p,'#fffef1',5)
+  for(const [k,p] of plan.blocks)line(p,k==='TRACK'?'#d28460':k.startsWith('PLAZA')?'#f4edda':/B_|TENNIS/.test(k)?'#84bcb7':'#bb866d')
+  ctx.fillStyle=field;ctx.beginPath();ctx.roundRect(-143,55,87,160,35);ctx.fill()
+  line(plan.river,'#4896b3')
  }
- line(plan.boundary,'#b3cf9e')
- line([[-200,344],[260,344]],'#fffbed',20)
- for(const p of plan.paths)line(p,'#fffef1',5)
- for(const [k,p] of plan.blocks)line(p,k==='TRACK'?'#d28460':k.startsWith('PLAZA')?'#f4edda':/B_|TENNIS/.test(k)?'#84bcb7':'#bb866d')
- ctx.fillStyle='#79b883';ctx.beginPath();ctx.roundRect(-143,55,87,160,35);ctx.fill()
- line(plan.river,'#4896b3')
  const map=$('map'),radar=$('radar'),dots=[]
  function chartDraw(full){
   const c=(full?map:radar).getContext('2d')
   c.save()
   if(!full){const q=walking?1.3:.31;c.translate(180,180);c.scale(q,q);c.translate(-2*(focus.x+280),-2*(focus.z+170))}
-  c.fillStyle='#dbe6d8';c.fillRect(-700,-700,2600,2600);c.drawImage(chart,0,0)
+  c.fillStyle=mapBase;c.fillRect(-700,-700,2600,2600);c.drawImage(chart,0,0)
   if(full){
    dots.length=0;c.font='bold 21px Microsoft Yahei';c.textAlign='center';c.textBaseline='middle'
    for(const [id,n,x,z] of all.slice(1)){
@@ -835,8 +923,11 @@ async function start(){
   c.beginPath();c.moveTo(0,-18);c.lineTo(12,13);c.lineTo(0,8);c.lineTo(-12,13);c.closePath();c.fillStyle='#146ee3';c.fill();c.strokeStyle='white';c.lineWidth=3;c.stroke();c.restore()
  }
  map.onclick=e=>{
-  const r=map.getBoundingClientRect(),scale=Math.min(r.width/1120,r.height/1100)
-  const x=(e.clientX-r.left-r.width/2)/scale+560,y=(e.clientY-r.top-r.height/2)/scale+550
+  const r=map.getBoundingClientRect(),sim=isSimLand()
+  const mw=sim?r.height:r.width,mh=sim?r.width:r.height
+  const scale=Math.min(mw/1120,mh/1100)
+  const [ox,oy]=toViewDelta(e.clientX-(r.left+r.width/2),e.clientY-(r.top+r.height/2))
+  const x=ox/scale+560,y=oy/scale+550
   const hit=dots.find(([u,v,w])=>Math.abs(u-x)<w/2&&Math.abs(v-y)<18)
   if(hit)go(hit[3]);else{
    $('atlas').close();stop();const pos=nearest(x/2-280,y/2-170)
@@ -953,8 +1044,9 @@ async function start(){
    hasButtons||=show
    if(!u.near)continue
    tmp.copy(anchor).project(camera)
-   const x=(tmp.x+1)*innerWidth/2,y=(1-tmp.y)*innerHeight/2
-   if(tmp.z<=-1||tmp.z>=1||x<24||x>innerWidth-24||y<40||y>innerHeight-100)continue
+   const w=viewW(),h=viewH()
+   const x=(tmp.x+1)*w/2,y=(1-tmp.y)*h/2
+   if(tmp.z<=-1||tmp.z>=1||x<24||x>w-24||y<40||y>h-100)continue
    const score=Math.hypot(tmp.x,tmp.y)+d*.18
    if(score<bestScore){best=u;bestScore=score;bx=x;by=y}
   }
@@ -966,7 +1058,7 @@ async function start(){
   }
   if(best){
    best.dot.style.left=Math.round(bx)+'px';best.dot.style.top=Math.round(by)+'px'
-   best.dot.classList.toggle('flip',bx>innerWidth-160)
+   best.dot.classList.toggle('flip',bx>viewW()-160)
   }
  }
  $('query').oninput=list
@@ -991,37 +1083,132 @@ async function start(){
   stop()
   switchRole(roles.indexOf(choices.value))
   if(!walking)visit(current,true)
-  lockWalk()
-  toast(freeLook?'移动鼠标转向 · Esc 释放鼠标 · 点击画面继续':'WASD 移动 · 拖动转向 · 1 / 2 / 3 换角色')
+  toast(matchMedia('(pointer:fine)').matches?'左键点击场景环顾 · Alt 释放鼠标':'左手摇杆移动 · 右手滑动转向')
  }
  $('fly').onclick=()=>{stop();visit(current)}
  $('home').onclick=()=>{stop();$('atlas').close();visit('ALL')}
  $('tour').onclick=()=>{if(tour){stop();return}paused=false;tour=true;travel=0;visit('GATE');toast('自动巡游中 · 拖动退出')}
+ const seasons=$('seasonMenu'),seasonButton=$('seasons')
+ let season='spring',uniform='auto'
+ const defaults={spring:'summer',summer:'summer',autumn:'autumn',winter:'winter'}
+ let lastSeason,lastUniform
+ function applySeason(){
+  if(lastSeason!==season){
+   setSeason(season)
+   paintMap(season)
+   chartDraw(false)
+   lastSeason=season
+  }
+  const choice=uniform==='auto'?defaults[season]:uniform
+  if(lastUniform!==choice)wardrobe.forEach(change=>change(choice))
+  lastUniform=choice
+  for(const b of seasons.querySelectorAll('button')){
+   b.setAttribute('aria-pressed',String(b.dataset.season===season||b.dataset.uniform===uniform))
+  }
+  $('seasonName').textContent=seasons.querySelector('[data-season="'+season+'"]').textContent+'季'
+  $('uniformName').textContent=seasons.querySelector('[data-uniform="'+choice+'"]').textContent
+ }
+ function showSeasons(open){
+  seasons.hidden=!open
+  seasonButton.setAttribute('aria-expanded',String(open))
+ }
+ seasonButton.onclick=()=>{
+  if(!$('scheduleMenu').hidden)$('scheduleToggle').click()
+  showSeasons(seasons.hidden)
+ }
+ seasons.onclick=e=>{
+  const b=e.target.closest('button')
+  if(!b)return
+  if(b.dataset.season)season=b.dataset.season
+  if(b.dataset.uniform)uniform=b.dataset.uniform
+  applySeason()
+ }
+ document.addEventListener('pointerdown',e=>{
+  if(!seasons.hidden&&!seasons.contains(e.target)&&!seasonButton.contains(e.target))showSeasons(false)
+ })
+ document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'||e.code==='KeyH')showSeasons(false)
+ })
+ applySeason()
+ campusClock(i=>{if(night!==i){night=i;light(i)}},toast)
  $('light').onclick=()=>{night=(night+1)%3;light(night);toast(['晴昼','落日','夜色'][night])}
  $('tags').onclick=()=>{labels=!labels;$('tags').classList.toggle('active',labels);toast(labels?'显示地标':'隐藏地标')}
  $('photo').onclick=()=>{
   if(renderer.getPixelRatio()!==fullRatio)renderer.setPixelRatio(fullRatio)
   draw(clock,walking,.016,walking?focus:null);const link=document.createElement('a');link.href=canvas.toDataURL();link.download='临川一中-'+byId[current][1]+'.png';link.click()
  }
- $('full').hidden=!document.fullscreenEnabled
- $('full').onclick=async()=>{
-  if(document.fullscreenElement)return document.exitFullscreen()
-  try{
-   await document.documentElement.requestFullscreen()
-   if(matchMedia('(pointer:coarse)').matches&&screen.orientation?.lock)await screen.orientation.lock('landscape')
-  }catch{
-   if(innerHeight>innerWidth)toast('请开启自动旋转并将手机横放')
-  }
+ function syncOrientUI(){
+  const on=forceLand||(isCoarse()&&innerWidth>innerHeight)
+  $('rotate').classList.toggle('active',on)
+  const title=forceLand?'退出横屏':'切换横屏'
+  $('rotate').title=title
+  $('rotate').setAttribute('aria-label',title)
  }
- document.addEventListener('fullscreenchange',()=>{
-  const on=!!document.fullscreenElement
-  if(!on&&screen.orientation?.unlock&&matchMedia('(pointer:coarse)').matches)screen.orientation.unlock()
+ function syncFullUI(){
+  const on=!!(fsEl()||pseudoFull)
+  document.body.classList.toggle('pseudo-full',pseudoFull&&!fsEl())
   $('full').classList.toggle('active',on)
-  $('full').title=on?'退出全屏':'全屏'
+  const title=on?'退出全屏':'全屏'
+  $('full').title=title
+  $('full').setAttribute('aria-label',title)
   $('full').querySelector('path').setAttribute('d',icons[on?'unfull':'full'])
-  resize()
- })
+  resize();syncOrientUI()
+ }
+ $('rotate').onclick=async()=>{
+  releasePad()
+  if(forceLand){
+   forceLand=false
+   try{screen.orientation?.unlock?.()}catch{}
+   resize();syncOrientUI();toast('已恢复竖屏')
+   return
+  }
+  if(innerWidth>innerHeight){
+   try{
+    if(screen.orientation?.lock)await screen.orientation.lock('portrait')
+    else toast('当前已是横屏，可点击全屏按钮全屏浏览')
+   }catch{toast('当前已是横屏，可点击全屏按钮全屏浏览')}
+   return
+  }
+  forceLand=true
+  if(fsEl()&&screen.orientation?.lock){
+   try{await screen.orientation.lock('landscape')}catch{}
+  }
+  resize();syncOrientUI();toast('已切换横屏 · 可点击全屏按钮全屏')
+ }
+ $('full').hidden=!isCoarse()&&!canNativeFs()
+ $('full').onclick=async()=>{
+  if(fsEl()){
+   const exit=document.exitFullscreen||document.webkitExitFullscreen
+   if(exit)return exit.call(document)
+  }
+  if(pseudoFull){
+   pseudoFull=false;syncFullUI();toast('已退出全屏');return
+  }
+  if(canNativeFs()){
+   try{
+    const req=document.documentElement.requestFullscreen||document.documentElement.webkitRequestFullscreen
+    await req.call(document.documentElement)
+    if(forceLand&&screen.orientation?.lock){
+     try{await screen.orientation.lock('landscape')}catch{}
+    }
+    return
+   }catch{}
+  }
+  pseudoFull=true;syncFullUI();toast('已开启沉浸全屏 · 再次点击退出')
+ }
+ const onFsChange=()=>{
+  if(!fsEl()&&!forceLand&&screen.orientation?.unlock&&isCoarse())try{screen.orientation.unlock()}catch{}
+  syncFullUI()
+ }
+ document.addEventListener('fullscreenchange',onFsChange)
+ document.addEventListener('webkitfullscreenchange',onFsChange)
+ syncOrientUI()
  window.onkeydown=e=>{
+  if(e.key==='Alt'){
+   if(document.pointerLockElement===canvas||freeLook){e.preventDefault();unlock()}
+   return
+  }
+  if(e.target.matches?.('input[type=range]')&&e.code.startsWith('Arrow'))return
   const digit=/^Digit[123]$/.test(e.code)?Number(e.code.at(-1))-1:-1
   if(picker.open){
    if(digit>=0){
@@ -1062,7 +1249,7 @@ async function start(){
   $('boardPrompt').hidden=!besideBoard()
   update302UI()
   if(pendingYaw||pendingTilt||t-prevDraw>42||!prevDraw){
-   const key=[current,walking,labels,!!transition,innerWidth,innerHeight,$('ui').hidden].join('|')
+   const key=[current,walking,labels,!!transition,viewW(),viewH(),isSimLand(),$('ui').hidden].join('|')
    if(key!==markerKey||!lastView.equals(camera.matrixWorld)){
     tag();chartDraw(false);markerKey=key;lastView.copy(camera.matrixWorld)
    }
@@ -1071,6 +1258,7 @@ async function start(){
   requestAnimationFrame(loop)
  }
  loop(last);$('load').remove()
+ if(window.__campusUrl&&'serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{})
  if(params.has('map'))$('search').click()
 }
 start().catch(e=>{console.error(e);$('load').textContent='加载失败，请使用支持 WebGL 2 的浏览器并开启硬件加速。'})

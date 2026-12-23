@@ -8,9 +8,12 @@ const mats=new Map(),sphere=new T.SphereGeometry(1,24,16),tube=new T.CylinderGeo
 function add(parent,obj=new T.Group(),x=0,y=0,z=0){
  parent.add(obj);obj.position.set(x,y,z);return obj
 }
-function mesh(p,geo,c,x,y,z){
+function fabric(c){
  if(!mats.has(c))mats.set(c,new T.MeshStandardMaterial({color:c,roughness:.74}))
- return add(p,new T.Mesh(geo,mats.get(c)),x,y,z)
+ return mats.get(c)
+}
+function mesh(p,geo,c,x,y,z){
+ return add(p,new T.Mesh(geo,fabric(c)),x,y,z)
 }
 function oval(p,c,x,y,z,w,h=w,d=w){
  const m=mesh(p,sphere,c,x,y,z);m.scale.set(w,h,d);return m
@@ -35,7 +38,7 @@ function limb(p,c,r){
  const m=mesh(p,tube,c),end=oval(p,c,0,0,0,r)
  return (a,b)=>{span(m,a,b,r);end.position.copy(b)}
 }
-function taperLimb(p,c,rA,rB){
+function taperLimb(p,c,rA,rB,trim){
  // Shape the fabric over the thigh, calf and forearm, keeping joint radii matched.
  const geo=new T.CylinderGeometry(rB,rA,1,12,6)
  const pos=geo.attributes.position
@@ -45,12 +48,35 @@ function taperLimb(p,c,rA,rB){
  }
  geo.computeVertexNormals()
  const m=mesh(p,geo,c),end=oval(p,c,0,0,0,rB)
+ if(trim){
+  const {side,wardrobe,part}=trim
+  // A narrow longitudinal seam follows the taper in the rotating limb frame.
+  const seam=arc(m,white,.009,Array.from({length:7},(_,k)=>{
+   const u=k/6
+   const radius=T.MathUtils.lerp(rA,rB,u)*(1+(c===ink?.17:.09)*Math.sin(pi*u)*(1.4-u))
+   return [side*radius,u-.5,0]
+  }))
+  wardrobe.push(choice=>{
+   const summer=choice==='summer'
+   const color=choice==='winter'?c:part==='leg'?(summer?navy:coal):summer?skin:coal
+   m.material=end.material=fabric(color)
+   seam.visible=choice!=='winter'&&(!summer||part==='leg')
+   seam.material=fabric(summer?white:sunflower)
+  })
+ }
  return (a,b)=>{
   m.position.lerpVectors(a,b,.5)
   m.scale.set(1,a.distanceTo(b),1)
   m.quaternion.setFromUnitVectors(up,b.clone().sub(a).normalize())
+  if(trim)alignSeam(m)
   end.position.copy(b)
  }
+}
+// Keep the seam on the outside of a swinging arm or leg, including at full extension.
+const seamAxis=new V(),seamRotation=new T.Quaternion()
+function alignSeam(m){
+ seamAxis.set(1,0,0).applyQuaternion(seamRotation.copy(m.quaternion).invert())
+ m.rotateY(Math.atan2(-seamAxis.z,seamAxis.x))
 }
 const unitBox=new T.BoxGeometry(1,1,1)
 function tag(m,part){if(part)m.userData.part=part;return m}
@@ -216,24 +242,78 @@ function studentHand(torso,s){
   })
  }}
 }
-function student(root,girl,view,style=0){
+// Classic uniforms share the student skeleton and the existing backpack.
+const navy=0x141c32,coal=0x202126,sunflower=0xffd316
+function classicJersey(torso,tw,td,summer){
+ const top=add(torso),base=summer?white:sunflower,dark=summer?navy:coal
+ const rings=[[-.079,.218],[-.035,.226],[.13,.205],[.23,.219],[.32,.232],[.405,.23],[.47,.194],[.508,.118],[.514,.082]]
+ profile(top,base,[[-.08,0],...rings,[.515,0]].map(([y,r])=>[y,r*tw]),td)
+ // Raglan panels wrap around the shoulders from the underarm up to the collar.
+ for(const side of [-1,1]){
+  const vertices=[],indices=[]
+  rings.slice(3).forEach(([y,r],j)=>{
+   const angle=[.08,.52,.83,1.07,1.18,1.3][j]
+   for(let k=0;k<=16;k++){
+    const a=(k/8-1)*angle
+    vertices.push(side*(r*tw+.009)*Math.cos(a),y,(r*tw*td+.008)*Math.sin(a))
+    const i=j*17+k
+    if(j&&k)indices.push(i-18,i-17,i,i-18,i,i-1)
+   }
+  })
+  const patch=new T.BufferGeometry()
+  patch.setAttribute('position',new T.Float32BufferAttribute(vertices,3))
+  patch.setIndex(indices);patch.computeVertexNormals()
+  const panel=mesh(top,patch,dark)
+  panel.material=panel.material.clone();panel.material.side=T.DoubleSide
+  arc(top,base,.009,[[side*.108*tw,.513,0],[side*.174*tw,.49,0],[side*.222*tw,.472,0],[side*.262*tw,.444,0]])
+ }
+ if(summer){
+  profile(top,white,[[.476,.121],[.52,.108],[.553,.096],[.55,.077]],.9)
+  for(const side of [-1,1]){
+   const lapel=cube(top,white,side*.064,.493,-.097,.078,.102,.016)
+   lapel.rotation.set(.43,side*-.36,side*-.57)
+   for(const offset of [.019,.032])cube(lapel,navy,side*offset,0,-.009,.005,.102,.003)
+  }
+  cube(top,0xe2e0d7,0,.403,-.235*tw*td,.026,.137,.009)
+  for(const y of [.445,.398,.351])oval(top,white,0,y,-.235*tw*td-.008,.007)
+ }else{
+  profile(top,coal,[[.48,.114],[.504,.122],[.581,.105],[.587,.085],[.5,.074]],.91)
+  profile(top,coal,[[-.089,0],[-.085,.22*tw],[-.037,.23*tw],[-.031,0]],td+.025)
+  arc(top,0xf1f0e8,.0065,rings.slice(0,7).map(([y,r])=>[0,y,-r*tw*td-.006]).concat([[0,.51,-.115],[0,.58,-.1]]))
+  oval(top,metal,0,.542,-.114,.009,.023,.006)
+ }
+ // Three-loop chest emblem.
+ for(let j=0;j<3;j++){
+  const a=j*2*pi/3
+  mesh(top,new T.TorusGeometry(.011,.0024,5,14),summer?0xb1484e:0x483919,-.089*tw+.009*Math.sin(a),.359+.009*Math.cos(a),-.222*td)
+ }
+ return top
+}
+function student(root,girl,view,style=0,wardrobe){
  const tw=girl?.86:.94,td=girl?.61:.66
  const torso=add(root),bike=cycle(root)
  const hair=girl?0x2f212c:0x211d26
- // Tailored lime/green school uniform torso (fixed uniform top for all students).
- profile(torso,lime,[[-.085,0],[-.08,.22*tw],[-.04,.229*tw],[.13,.204*tw],[.22,.221*tw],[.32,.234*tw],[.34,0]],td)
- profile(torso,ink,[[-.088,0],[-.082,.22*tw],[-.052,.228*tw],[-.045,0]],td+.004)
- profile(torso,green,[[.285,0],[.305,.236*tw],[.405,.234*tw],[.485,.186*tw],[.515,.118*tw],[.52,0]],td+.015)
- profile(torso,white,[[.288,0],[.296,.239*tw],[.312,.239*tw],[.318,0]],td+.017)
- jacketHood(torso,tw,td)
- bar(torso,0x6aa331,.0075,[0,-.05,-.234*td-.006],[0,.48,-.22*td-.008])
+ const winter=add(torso)
+ let outfit='winter'
+ profile(winter,lime,[[-.085,0],[-.08,.22*tw],[-.04,.229*tw],[.13,.204*tw],[.22,.221*tw],[.32,.234*tw],[.34,0]],td)
+ profile(winter,ink,[[-.088,0],[-.082,.22*tw],[-.052,.228*tw],[-.045,0]],td+.004)
+ profile(winter,green,[[.285,0],[.305,.236*tw],[.405,.234*tw],[.485,.186*tw],[.515,.118*tw],[.52,0]],td+.015)
+ profile(winter,white,[[.288,0],[.296,.239*tw],[.312,.239*tw],[.318,0]],td+.017)
+ jacketHood(winter,tw,td)
+ bar(winter,0x6aa331,.0075,[0,-.05,-.234*td-.006],[0,.48,-.22*td-.008])
  // Zipper pull and slanted pocket welts.
- oval(torso,metal,0,.445,-.22*td-.016,.012,.025,.007)
- for(const s of [-1,1])bar(torso,0x76ad33,.006,[s*.117,.045,-.196*td],[s*.165,.154,-.160*td])
+ oval(winter,metal,0,.445,-.22*td-.016,.012,.025,.007)
+ for(const s of [-1,1])bar(winter,0x76ad33,.006,[s*.117,.045,-.196*td],[s*.165,.154,-.160*td])
  // Circular teal-and-white school crest on left chest.
- oval(torso,white,-.105*tw,.398,-.218*td-.012,.038,.038,.010)
- oval(torso,0x179c98,-.105*tw,.398,-.224*td-.012,.028,.028,.008)
- oval(torso,white,-.105*tw,.398,-.229*td-.012,.010,.018,.004)
+ oval(winter,white,-.105*tw,.398,-.218*td-.012,.038,.038,.010)
+ oval(winter,0x179c98,-.105*tw,.398,-.224*td-.012,.028,.028,.008)
+ oval(winter,white,-.105*tw,.398,-.229*td-.012,.010,.018,.004)
+ const tops={winter,summer:classicJersey(torso,tw,td,true),autumn:classicJersey(torso,tw,td,false)}
+ // NPCs are rendered as individual instances, so set visibility on each mesh.
+ wardrobe.push(choice=>{
+  outfit=choice
+  for(const [id,group] of Object.entries(tops))group.traverse(o=>o.visible=id===choice)
+ })
  // Backpack worn on torso back with contoured straps & optional charm.
  const bag=backpack(torso,girl,tw,td,style)
  // Natural neck & sculpted head.
@@ -317,11 +397,20 @@ function student(root,girl,view,style=0){
  // The waistband bridges the jacket hem and both trouser legs.
  oval(torso,ink,0,-.052,0,.19*tw,.102,.116)
  const sides=[-1,1].map((s,i)=>{
-  const thigh=taperLimb(root,ink,.083,.072),shin=taperLimb(root,ink,.073,.052)
+  const leg={side:s,wardrobe,part:'leg'},armTrim={side:s,wardrobe,part:'arm'}
+  const thigh=taperLimb(root,ink,.083,.072,leg),shin=taperLimb(root,ink,.073,.052,leg)
   const shoulder=new V(.206*tw*s,.414,0)
-  const upper=taperLimb(torso,green,.066,.056),sleeve=taperLimb(torso,lime,.055,.046)
+  const upper=taperLimb(torso,green,.066,.056,armTrim),sleeve=taperLimb(torso,lime,.055,.046,armTrim)
+  const short=mesh(torso,new T.CylinderGeometry(.065,.073,1,16),navy)
+  arc(short,white,.009,[[s*.072,-.5,0],[s*.07,0,0],[s*.065,.49,0]])
   const cuff=oval(torso,white,0,0,0,.048,.018,.048)
-  oval(torso,green,...shoulder.toArray(),.068)
+  const cap=oval(torso,green,...shoulder.toArray(),.068)
+  wardrobe.push(choice=>{
+   cap.material=fabric(choice==='winter'?green:choice==='summer'?navy:coal)
+   cuff.material=fabric(choice==='winter'?white:coal)
+   cuff.visible=choice!=='summer'
+   short.traverse(o=>o.visible=choice==='summer')
+  })
   const {hand,pose:curl}=studentHand(torso,s)
   const shoe=add(root)
   for(let i=0;i<3;i++)bar(shoe,0xb3c2cb,.004,[-.031,.039-i*.002,-.04-i*.019],[.031,.039-i*.002,-.04-i*.019])
@@ -398,6 +487,7 @@ function student(root,girl,view,style=0){
    }
    const cuffPt=wrist.clone().lerp(elbow,.18)
    cuff.quaternion.setFromUnitVectors(up,elbow.clone().sub(wrist).normalize())
+   if(outfit==='summer'){span(short,shoulder,shoulder.clone().lerp(elbow,.76),1);alignSeam(short)}
    upper(shoulder,elbow);sleeve(elbow,cuffPt);cuff.position.copy(cuffPt)
   }
  })
@@ -702,7 +792,7 @@ function baby(root,girl,view){
 }
 // Use the player rig for pedestrians and cyclists, with shared low-poly geometry.
 // X/Z coordinates are straight, unobstructed stretches on the walk grid.
-export function campusStudents(scene,camera,frustum){
+export function campusStudents(scene,camera,frustum,wardrobe){
  const paths=[
   ['z',85.7,85,284,1.42],['z',121,85,284,1.36],['z',-36.7,83,244,1.48],
   ['x',316,76,135,1.28],['x',43.3,-130,-48,1.38],['z',169,-70,35,1.32],
@@ -720,7 +810,7 @@ export function campusStudents(scene,camera,frustum){
   return `${g.type}|${n}|${r(a[0])},${r(a[1])},${r(a[2])}|${r(a[n*3-3])},${r(a[n*3-2])},${r(a[n*3-1])}|${r(a[(n>>1)*3])},${r(a[(n>>1)*3+1])}`
  }
  const rigs=[[false,0],[false,1],[false,2],[true,0],[true,1],[true,2]].map(([girl,style])=>{
-  const group=new T.Group(),pose=student(group,girl,null,style),pieces=[]
+  const group=new T.Group(),pose=student(group,girl,null,style,wardrobe),pieces=[]
   group.traverse(o=>{
    if(!o.isMesh)return
    const g=o.geometry,p=g.parameters,key=geoSig(g)
@@ -813,7 +903,7 @@ export function campusStudents(scene,camera,frustum){
    contacts.setMatrixAt(contacts.count++,footPrint.matrix.compose(position,footPrint.quaternion,footPrint.scale))
    pose(t+j,travel/(ride?.884:.72/pi)+j,1,ride,null,0)
    group.updateMatrixWorld()
-   // Uniform top stays fixed lime+green; vary only skin, hair, hair accessory, backpack, and shoe accents.
+   // Keep individual skin tones and accessories when changing uniforms.
    complexion.set([0xf1be92,0xd9a782,0xffccab][j%3])
    hairCol.set(hairPals[(j*3+variant)%hairPals.length])
    hairAccCol.set(hairAccPals[(j*2+variant)%hairAccPals.length])
@@ -821,7 +911,7 @@ export function campusStudents(scene,camera,frustum){
    bagMainCol.set(bp[0]);bagSubCol.set(bp[1]);bagStrapCol.set(bp[2])
    shoeAccCol.set(shoePals[(j+variant*2)%shoePals.length])
    for(const {o,batch,detail} of pieces){
-    if(detail&&distance>32)continue
+    if(!o.visible||detail&&distance>32)continue
     const m=batch.mesh
     if(!ride&&o.userData.bike)continue
     m.setMatrixAt(m.count,o.matrixWorld)
@@ -851,12 +941,12 @@ function shadowMaterial(){
  return new T.MeshBasicMaterial({map:new T.CanvasTexture(shade),transparent:true,depthWrite:false})
 }
 
-export function makePlayer(scene){
+export function makePlayer(scene,wardrobe){
  const root=add(scene),models=[student,student,baby].map((create,i)=>{
   const group=add(root)
   if(i===1)group.scale.setScalar(.956)
   const view=new T.Object3D()
-  return {group,view,pose:create(group,i===1,view,0)}
+  return {group,view,pose:create(group,i===1,view,0,wardrobe)}
  })
  const shadow=add(root,new T.Mesh(new T.PlaneGeometry(1,1),shadowMaterial()))
  shadow.rotation.x=-pi/2

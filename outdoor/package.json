@@ -4,7 +4,8 @@
   "description": "临川一中上顿渡校区室外漫游",
   "scripts": {
     "test": "node test.cjs",
-    "build": "node build.cjs"
+    "build": "node build.cjs",
+    "build:pages": "node build.cjs --pages"
   },
   "keywords": [],
   "author": "",

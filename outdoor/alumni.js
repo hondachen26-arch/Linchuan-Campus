@@ -57,7 +57,7 @@ export function alumniBoard(scene){
  function show(id,title){
   revision++
   for(const section of ['years','letter','letters'])$(section).hidden=section!==id
-  $('browse').hidden=id==='letters'
+  $('browse').hidden=$('mine').hidden=id==='letters'
   $('letterStatus').textContent=''
   $('alumniTitle').textContent=title
   dialog.scrollTop=0
@@ -74,15 +74,42 @@ export function alumniBoard(scene){
   if(fields.anon.checked)fields.author.value=''
  }
  $('backYear').onclick=$('compose').onclick=choose
- function local(){return JSON.parse(localStorage.getItem(storage)||'[]')}
- async function request(url,options){
-  if(typeof campusApi!=='undefined'){
-   const query=options?'':'?order=id.desc&limit=21&offset='+offset
-   const res=await fetch(campusApi.url+query,{...options,headers:{apikey:campusApi.key,'Content-Type':'application/json'},cache:'no-store',signal:AbortSignal.timeout(15000)})
-   if(!res.ok)throw Error()
-   return options?null:res.json()
+ function randomToken(){
+  return Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('')
+ }
+ function local(){
+  const rows=JSON.parse(localStorage.getItem(storage)||'[]')
+  if(rows.some(r=>!r.id)){
+   for(const row of rows)row.id||=randomToken()
+   localStorage.setItem(storage,JSON.stringify(rows))
   }
-  const res=await fetch(url,{...options,cache:'no-store',signal:AbortSignal.timeout(10000)})
+  return rows
+ }
+ let mine=false
+ async function request(action,data){
+  if(offline){
+   const rows=local()
+   if(action==='write'){
+    if(rows.length>=3)throw Error('limit')
+    rows.unshift({...data,id:randomToken(),date:new Date().toLocaleDateString('zh-CN')})
+   }else if(action==='delete'){
+    const i=rows.findIndex(row=>row.id===data.id)
+    if(i<0)throw Error()
+    rows.splice(i,1)
+   }else return rows.slice(data.offset,data.offset+21).map(row=>({...row,mine:true}))
+   localStorage.setItem(storage,JSON.stringify(rows))
+   return
+  }
+  const key=storage+'-owner'
+  if(!localStorage.getItem(key))localStorage.setItem(key,randomToken())
+  const cloud=typeof campusApi!=='undefined'
+  const headers={'Content-Type':'application/json'}
+  if(cloud)headers.apikey=campusApi.key
+  const res=await fetch(cloud?campusApi.url:'/api/messages',{
+   method:'POST',headers,signal:AbortSignal.timeout(15000),cache:'no-store',
+   body:JSON.stringify({p_token:localStorage.getItem(key),p_action:action,p_data:data})
+  })
+  if(res.status===409)throw Error('limit')
   if(!res.ok)throw Error()
   return res.json()
  }
@@ -90,7 +117,7 @@ export function alumniBoard(scene){
  function showList(){
   reading.hidden=true
   list.hidden=actions.hidden=false
-  $('alumniTitle').textContent='毕业留言墙'
+  $('alumniTitle').textContent=mine?'我的留言':'毕业留言墙'
  }
  function append(item){
   const envelope=document.createElement('button')
@@ -108,6 +135,19 @@ export function alumniBoard(scene){
    $('alumniTitle').textContent=label.textContent
    list.hidden=actions.hidden=true
    reading.hidden=false
+   const remove=$('deleteLetter')
+   remove.hidden=!item.mine
+   remove.onclick=async()=>{
+    if(!item.mine||!confirm('确定删除这条留言吗？删除后无法恢复。'))return
+    remove.disabled=true
+    const token=revision
+    try{
+     await request('delete',{id:item.id})
+     if(token===revision)await browse()
+    }catch{
+     if(token===revision)$('letterStatus').textContent='删除失败，请重新打开留言墙查看。'
+    }finally{remove.disabled=false}
+   }
    article.scrollTop=0;article.focus()
    $('returnLetters').onclick=()=>{showList();envelope.focus({preventScroll:true})}
   }
@@ -116,18 +156,19 @@ export function alumniBoard(scene){
  async function browse(more=false){
   if(!more){
    showList()
-   show('letters','毕业留言墙');offset=0;list.replaceChildren();list.scrollTop=0
+   $('switchLetters').textContent=mine?'全部留言':'我的留言'
+   show('letters',mine?'我的留言':'毕业留言墙');offset=0;list.replaceChildren();list.scrollTop=0
   }
   const token=revision
   $('older').hidden=true
   $('letterStatus').textContent='读取中…'
   try{
-   const rows=offline?local().slice(offset,offset+21):await request('/api/messages?offset='+offset)
+   const rows=await request(mine?'mine':'list',{offset})
    if(token!==revision)return
    rows.slice(0,20).forEach(append)
    offset+=Math.min(20,rows.length)
    $('older').hidden=rows.length<=20
-   $('letterStatus').textContent=offset?'':'还没有留言，来写第一封吧。'
+   $('letterStatus').textContent=mine?'本浏览器已保留 '+offset+' 条，最多 3 条。':offset?'':'还没有留言，来写第一封吧。'
   }catch{
    if(token===revision){
     $('older').hidden=false
@@ -135,7 +176,9 @@ export function alumniBoard(scene){
    }
   }
  }
- $('browse').onclick=()=>browse()
+ $('browse').onclick=()=>{mine=false;browse()}
+ $('mine').onclick=()=>{mine=true;browse()}
+ $('switchLetters').onclick=()=>{mine=!mine;browse()}
  $('older').onclick=()=>browse(true)
  form.onsubmit=async e=>{
   e.preventDefault()
@@ -149,15 +192,13 @@ export function alumniBoard(scene){
   $('publish').disabled=true
   const token=revision
   try{
-   if(offline){
-    entry.date=new Date().toLocaleDateString('zh-CN')
-    localStorage.setItem(storage,JSON.stringify([entry,...local()]))
-   }else await request('/api/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(entry)})
+   await request('write',entry)
+   mine=false
    if(token!==revision)return
    form.reset();fields.author.disabled=false
    await browse()
-  }catch{
-   if(token===revision)$('letterStatus').textContent='未能确认保存，请检查留言墙后再试。'
+  }catch(error){
+   if(token===revision)$('letterStatus').textContent=error.message==='limit'?'已满 3 条。请在「我的留言」中打开并删除一封旧信，再提交。':'未能确认保存，请检查留言墙后再试。'
   }finally{$('publish').disabled=false}
  }
  return {

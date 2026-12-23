@@ -1,5 +1,34 @@
-*{box-sizing:border-box}body{margin:0;overflow:hidden;color:#163d36;font:14px "Microsoft YaHei",sans-serif;user-select:none;--gap:24px;--jade:#136452}#world,#marks,#load,#ui{position:fixed;inset:0}canvas{display:block;touch-action:none}#world{width:100%;height:100%;cursor:grab}#world:active{cursor:grabbing}#ui,#marks{pointer-events:none}button,input,.panel,dialog,#stick{pointer-events:auto}button,input{font:inherit;color:inherit;border:none;background:none}button{cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;padding:0 11px;height:40px;border-radius:12px;white-space:nowrap}button:hover{background:#e1ece4}button svg{width:19px;height:19px;flex-shrink:0}button.active{background:var(--jade);color:white}button:focus-visible{outline:2px solid #e59541}.panel,dialog,#mini,.tag{background:#fffef8f5;border:1px solid #ffffffad;box-shadow:0 6px 24px #18302826,0 1px 4px #18302816;border-radius:17px}.panel{position:absolute;padding:6px;display:flex;align-items:center;gap:3px}kbd{font:11px system-ui;border:1px solid #ffffff66;padding:1px 4px;border-radius:4px}
+*{box-sizing:border-box}body{margin:0;overflow:hidden;color:#163d36;font:14px "Microsoft YaHei",sans-serif;-webkit-user-select:none;-webkit-touch-callout:none;user-select:none;--gap:24px;--jade:#136452}#world,#marks,#load,#ui{position:fixed;inset:0}canvas{display:block;touch-action:none}#world{width:100%;height:100%;cursor:grab}#world:active{cursor:grabbing}#ui,#marks{pointer-events:none}button,input,.panel,dialog,#stick{pointer-events:auto}button,input{font:inherit;color:inherit;border:none;background:none}button{cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;padding:0 11px;height:40px;border-radius:12px;white-space:nowrap;-webkit-user-select:none;-webkit-touch-callout:none;user-select:none}button:hover{background:#e1ece4}button svg{width:19px;height:19px;flex-shrink:0}button.active{background:var(--jade);color:white}button:focus-visible{outline:2px solid #e59541}.panel,dialog,#mini,.tag{background:#fffef8f5;border:1px solid #ffffffad;box-shadow:0 6px 24px #18302826,0 1px 4px #18302816;border-radius:17px}.panel{position:absolute;padding:6px;display:flex;align-items:center;gap:3px}kbd{font:11px system-ui;border:1px solid #ffffff66;padding:1px 4px;border-radius:4px}
 #ui{--edge:clamp(16px,1.25vw,24px)}
+#schedule{left:var(--edge);top:calc(var(--gap) + 68px);padding:4px;z-index:3;gap:2px}
+#schedule button{height:34px;gap:5px;font-weight:600;font-size:13px;padding:0 9px;font-variant-numeric:tabular-nums}
+#schedule button[aria-pressed=true]{background:var(--jade);color:white}
+#schedule button svg{width:16px;height:16px}
+#schedule #scheduleToggle{width:30px;padding:0}
+#scheduleToggle[aria-expanded=true] svg{transform:rotate(180deg)}
+#scheduleMenu{top:calc(100% + 7px);left:-1px;width:230px;display:block;padding:13px;max-height:calc(100dvh - 175px);overflow:auto}
+#timeSlider,#bellVolume{width:100%;accent-color:var(--jade);height:22px;cursor:pointer;margin:0 0 6px}
+.volumeTitle{margin:12px 2px 3px}
+#volumeValue{font-variant-numeric:tabular-nums;color:var(--jade)}
+#bellVolume{margin:0}
+#timeActions{display:flex;gap:5px;margin-bottom:14px}
+#timeActions button{flex:1;background:#e5efe8;padding:0 5px}
+#timeActions button:disabled{opacity:.5;cursor:default}
+#timeActions #runTime{background:var(--jade);color:white}
+#schedule [hidden]{display:none}
+.scheduleTitle,#rates,#samples{display:flex;align-items:center;justify-content:space-between;gap:5px}
+.scheduleTitle{font-weight:bold;margin:0 2px 8px}
+.scheduleTitle small{font-weight:400;color:#49645c}
+#rates{padding-bottom:11px;border-bottom:1px solid #dce6dd;margin-bottom:11px}
+#rates button,#samples button{background:#e5efe8;flex:1}
+#schedule :is(#rates,#samples) button[aria-pressed=false]:hover{background:#d4e6da}
+#light:disabled{opacity:.5;cursor:default}
+@media(max-width:570px){#schedule{top:calc(var(--gap) + 100px)}}
+@media(min-width:571px) and (max-width:850px){#schedule{top:calc(var(--gap) + 108px)}}
+@media(pointer:coarse) and (orientation:landscape){
+ #schedule{top:calc(var(--gap) + 55px)}
+ #scheduleMenu{max-height:calc(100dvh - 130px);overflow:auto}
+}
 header,#place{left:var(--edge)}
 header.panel{top:var(--gap);padding:9px 10px;gap:11px}
 header>span{display:grid;place-items:center;background:var(--jade);color:white;border-radius:11px;width:38px;height:38px}
@@ -69,7 +98,7 @@ h2{margin:0 0 18px}
  #query{padding:7px 10px}
 }
 #stick{display:none;position:fixed;bottom:115px;left:32px;border:2px solid #fff9;width:100px;height:100px;border-radius:50%;background:#20423f50;touch-action:none;place-items:center}#stick div{width:40px;height:40px;border-radius:50%;background:ivory}
-#load{background:#123d38;color:#fff9e6;display:grid;align-content:center;text-align:center;font:700 32px SimSun,serif;letter-spacing:6px}#load small{font:14px system-ui;letter-spacing:2px;color:#c5e3cb;margin-top:16px}
+#load{background:#123d38;color:#fff9e6;display:grid;align-content:center;justify-items:center;text-align:center;font:700 32px SimSun,serif;letter-spacing:6px}#load small{font:14px system-ui;letter-spacing:1.5px;color:#c5e3cb;margin-top:16px}#loadBar{width:min(220px,64vw);height:5px;margin-top:14px;background:#ffffff26;border-radius:99px;overflow:hidden}#loadBar span{display:block;height:100%;width:0%;background:#c5e3cb;border-radius:99px;transition:width .12s linear}html.cached-open #loadBar,html.cached-open #loadText{display:none}
 @media(max-width:850px){body{--gap:12px}#tip{bottom:194px}#stick{bottom:152px}#place .disabled{display:none}.walking #place{display:none}kbd{display:none}}
 
 #ui #tip{bottom:auto;top:calc(var(--gap) + 65px)}
@@ -187,14 +216,18 @@ h2{margin:0 0 18px}
 #boardPrompt{position:absolute;left:50%;bottom:23%;transform:translateX(-50%);background:#124d43;color:white;border:1px solid #fff9;box-shadow:0 4px 16px #14343155;border-radius:22px;padding:0 18px}
 #boardPrompt kbd{background:#ffefc2;color:#153f38;font-weight:bold}
 #boardPrompt[hidden],#alumni [hidden]{display:none}
-#alumni{width:548px;max-height:92dvh;padding:30px;user-select:text;background:#fffdf5;border-top:5px solid #a23c32}
+#alumni{width:548px;max-height:92dvh;padding:30px;-webkit-user-select:text;user-select:text;background:#fffdf5;border-top:5px solid #a23c32}
 #alumni h2{font:700 27px/1.3 STKaiti,KaiTi,serif;margin:12px 0 20px}
 #alumni small{display:block;color:#596f67;line-height:1.6}
 #alumni .letterhead{color:#a23c32;letter-spacing:2px;font-weight:bold}
 #years{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
 #years button{height:48px;border:1px solid #c9d8cd;background:#f0f5eb;border-radius:9px;font-weight:bold;padding:0}
 #years button:hover,#years button:focus-visible{background:#136452;color:white}
-#browse{margin:14px auto 0;flex-direction:row-reverse;font-weight:bold;color:var(--jade)}
+.letterLinks,.readActions{display:flex;justify-content:space-between;align-items:center}
+.letterLinks{margin:10px 0;flex-wrap:wrap}
+#mine{background:#e7eee6}
+#deleteLetter{color:#992e20;background:#fae6de;margin-top:12px}
+#browse{flex-direction:row-reverse;font-weight:bold;color:var(--jade)}
 #scope{border-top:1px solid #e3dfd2;padding-top:12px;margin-top:14px}
 #letterStatus{color:#a23c32;margin-top:5px}
 #alumni footer,.anon{display:flex;align-items:center;justify-content:space-between;margin-top:14px}
@@ -202,7 +235,7 @@ h2{margin:0 0 18px}
 #letter label{font-size:13px;font-weight:600;min-width:0}
 .anon{justify-content:flex-start;gap:5px}
 .anon input{accent-color:var(--jade);width:18px;height:18px}
-#letter input:not([type=checkbox]),#letter textarea{display:block;width:100%;margin-top:6px;background:white;border:1px solid #c6d4c9;border-radius:8px;padding:10px;color:#163d36;font:14px/1.6 "Microsoft YaHei",sans-serif;user-select:text}
+#letter input:not([type=checkbox]),#letter textarea{display:block;width:100%;margin-top:6px;background:white;border:1px solid #c6d4c9;border-radius:8px;padding:10px;color:#163d36;font:14px/1.6 "Microsoft YaHei",sans-serif;-webkit-user-select:text;user-select:text}
 #letter textarea{resize:vertical;margin-bottom:6px}
 #letter input:disabled{opacity:.45}
 #alumni button:disabled{opacity:.55;cursor:wait}
@@ -219,6 +252,7 @@ h2{margin:0 0 18px}
 #reading p{text-align:left;white-space:pre-wrap;line-height:2;margin:0 0 22px;background:repeating-linear-gradient(transparent 0 calc(2em - 1px),#e8dfcf calc(2em - 1px) 2em)}
 #reading strong{color:#98382e}
 #returnLetters{margin-top:12px}
+#letters footer{flex-wrap:wrap}
 #compose{margin-left:auto}
 @media(max-width:520px){
  #alumni{padding:20px 16px}
@@ -274,10 +308,22 @@ h2{margin:0 0 18px}
 }
 @media(pointer:coarse){
  #hints{display:none}
- #ui #stick{display:grid}
- #ui:not(.walking) #stick{bottom:18px;left:18px}
- #ui:not(.walking) #controls{left:auto;right:54px;transform:none}
- #ui:not(.walking) #place{bottom:135px}
+ #ui #stick{display:grid;bottom:62px;left:14px;width:88px;height:88px}
+ #ui #stick div{width:34px;height:34px}
+ #ui:not(.walking) #stick{bottom:62px;left:14px}
+ #ui #mini{width:104px;bottom:62px}
+ #ui:not(.walking) #place{bottom:62px;left:112px;max-width:calc(100vw - 230px)}
+ #controls{flex-direction:row;flex-wrap:nowrap;align-items:center;justify-content:center;gap:4px;left:50%;right:auto;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);max-width:calc(100vw - 12px)}
+ #ui:not(.walking) #controls{left:50%;right:auto;transform:translateX(-50%)}
+ #pad,#skills{display:flex;flex-wrap:nowrap;align-items:center;gap:4px}
+ #controls button{height:34px;padding:0 8px;flex-direction:row;gap:3px;font-size:11px;border-radius:18px;min-width:0;flex-shrink:1}
+ #controls #fold{position:static;flex-shrink:0;width:30px;min-width:30px;height:34px;padding:0}
+}
+@media(pointer:coarse) and (orientation:portrait) and (max-width:380px){
+ #controls{gap:2px}
+ #pad,#skills{gap:2px}
+ #controls button{padding:0 5px;font-size:10px;height:32px}
+ #controls #fold{width:26px;min-width:26px;height:32px}
 }
 @media(pointer:coarse) and (orientation:landscape){
  #ui{--edge:max(16px,env(safe-area-inset-left),env(safe-area-inset-right));--gap:12px}
@@ -288,11 +334,13 @@ h2{margin:0 0 18px}
  #ui header{padding:5px;gap:6px;flex-direction:row}
  #ui header b{font-size:18px}
  #ui #search{margin:0;width:auto;height:34px;padding:0 9px}
- #ui #stick{bottom:max(24px,env(safe-area-inset-bottom));left:calc(var(--edge) + 14px)}
- #ui #controls{left:auto;right:calc(var(--edge) + 43px);bottom:max(18px,env(safe-area-inset-bottom));transform:none;align-items:flex-end;gap:8px}
- #ui #controls button{padding:0 12px;height:42px;font-size:13px;border-radius:22px;background:#0a233bb3}
+ #ui #stick{bottom:max(16px,env(safe-area-inset-bottom));left:calc(var(--edge) + 10px);width:88px;height:88px}
+ #ui #stick div{width:34px;height:34px}
+ #ui #controls,#ui:not(.walking) #controls{flex-direction:row;flex-wrap:nowrap;align-items:center;justify-content:flex-end;left:auto;right:var(--edge);bottom:max(14px,env(safe-area-inset-bottom));max-width:calc(100vw - 130px);transform:none;gap:5px}
+ #pad,#skills{gap:5px}
+ #ui #controls button{padding:0 10px;height:36px;font-size:12px;border-radius:18px;background:#0a233bb3;flex-shrink:0}
  #ui #controls button:is(.active,:active){background:#fffdf0;color:#143443}
- #ui #controls #fold{width:38px;padding:0}
+ #ui #controls #fold{position:static;width:36px;min-width:36px;height:36px;padding:0}
  #ui #controls.folded{right:var(--edge)}
  #ui #roomBar{bottom:auto;left:50%;right:auto;top:63px;transform:translateX(-50%);width:max-content}
  #ui #roomBar button{min-width:48px;height:42px}
@@ -302,5 +350,123 @@ h2{margin:0 0 18px}
 @media(pointer:coarse) and (orientation:landscape) and (max-width:710px){
  #ui header>span,#ui #mode svg{display:none}
  #ui #tools button{width:28px}
- #ui #controls button{padding:0 8px;font-size:12px}
+ #ui #controls button{padding:0 8px;font-size:11.5px;height:34px}
 }
+@media(max-height:470px) and (orientation:landscape){
+ #alumni[open]{width:min(740px,96vw);max-height:94dvh;padding:10px 14px;overflow:auto}
+ #alumni .letterhead{font-size:10px;line-height:1.2}
+ #alumni h2{font-size:16px;margin:2px 0 6px;line-height:1.25}
+ #alumni small{font-size:10.5px;line-height:1.35}
+ #alumni .close{top:6px;right:8px;width:28px;height:28px}
+ #years{grid-template-columns:repeat(9,1fr);gap:5px}
+ #years button{height:32px;font-size:12px}
+ #alumni .details{grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:6px;align-items:end}
+ #letter label{font-size:11px}
+ #letter input:not([type=checkbox]){margin-top:2px;padding:4px 7px;font-size:11.5px;line-height:1.35}
+ #letter textarea{height:48px;min-height:44px;max-height:70px;padding:4px 7px;font-size:11.5px;line-height:1.35;margin:2px 0 3px;resize:none}
+ #alumni .anon{margin-top:0;height:28px}
+ #alumni footer,.letterLinks{margin-top:6px}
+ #alumni button{height:30px;font-size:11.5px;padding:0 10px}
+ #scope{padding-top:6px;margin-top:6px}
+ #letterStatus{margin-top:2px;font-size:11px}
+ #messages{max-height:calc(100dvh - 145px);gap:10px}
+ #reading article{max-height:calc(100dvh - 165px);padding:10px 12px}
+ #guide[open]{width:min(560px,96vw);padding:14px 18px;font-size:12.5px;line-height:1.55}
+}
+@media not all and (pointer:coarse){
+ #rotate{display:none}
+}
+body.sim-landscape #world,body.sim-landscape #ui,body.sim-landscape #load{
+ position:fixed;top:0;left:0;right:auto;bottom:auto;
+ width:var(--sim-w,100vh);height:var(--sim-h,100vw);
+ transform-origin:0 0;transform:translateX(var(--sim-h,100vw)) rotate(90deg);
+}
+body.sim-landscape dialog[open]{
+ position:fixed;top:50%;left:50%;right:auto;bottom:auto;margin:0;
+ transform:translate(-50%,-50%) rotate(90deg);transform-origin:center center;
+ width:min(740px,calc(var(--sim-w,100vh) - 24px));max-width:none;
+ max-height:calc(var(--sim-h,100vw) - 20px);
+ overflow:auto;-webkit-overflow-scrolling:touch;
+}
+body.sim-landscape #atlas[open]{
+ width:calc(var(--sim-w,100vh) - 24px);height:calc(var(--sim-h,100vw) - 20px);
+ overflow:hidden;
+ grid-template:auto minmax(0,1fr) / minmax(0,1fr) minmax(195px,34%);
+ gap:6px 10px;padding:8px 12px;
+}
+body.sim-landscape #atlasTitle{font-size:16px;line-height:1.25;padding-right:36px}
+body.sim-landscape #atlas .close{top:6px;right:8px;width:30px;height:30px}
+body.sim-landscape #paper small{font-size:10px;padding:3px 6px;left:6px;bottom:6px}
+body.sim-landscape #directory{gap:5px}
+body.sim-landscape #query{padding:6px 9px;font-size:12px}
+body.sim-landscape #atlasFilters button{height:26px;padding:0 10px;font-size:11px}
+body.sim-landscape #results button{min-height:32px;padding:5px 8px;font-size:12px}
+body.sim-landscape #alumni[open]{padding:10px 14px;max-height:calc(var(--sim-h,100vw) - 16px)}
+body.sim-landscape #alumni .letterhead{font-size:10px;line-height:1.2}
+body.sim-landscape #alumni h2{font-size:16px;margin:2px 0 6px;line-height:1.25}
+body.sim-landscape #alumni small{font-size:10.5px;line-height:1.35}
+body.sim-landscape #alumni .close{top:6px;right:8px;width:28px;height:28px}
+body.sim-landscape #years{grid-template-columns:repeat(9,1fr);gap:5px}
+body.sim-landscape #years button{height:32px;font-size:12px}
+body.sim-landscape #alumni .details{grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:6px;align-items:end}
+body.sim-landscape #letter label{font-size:11px}
+body.sim-landscape #letter input:not([type=checkbox]){margin-top:2px;padding:4px 7px;font-size:11.5px;line-height:1.35}
+body.sim-landscape #letter textarea{height:48px;min-height:44px;max-height:70px;padding:4px 7px;font-size:11.5px;line-height:1.35;margin:2px 0 3px;resize:none}
+body.sim-landscape #alumni .anon{margin-top:0;height:28px}
+body.sim-landscape #alumni footer,body.sim-landscape .letterLinks{margin-top:6px}
+body.sim-landscape #alumni button{height:30px;font-size:11.5px;padding:0 10px}
+body.sim-landscape #scope{padding-top:6px;margin-top:6px}
+body.sim-landscape #letterStatus{margin-top:2px;font-size:11px}
+body.sim-landscape #messages{max-height:calc(var(--sim-h,100vw) - 145px);gap:10px}
+body.sim-landscape #reading article{max-height:calc(var(--sim-h,100vw) - 165px);padding:10px 12px}
+body.sim-landscape #guide[open]{width:min(560px,calc(var(--sim-w,100vh) - 24px));padding:14px 18px;font-size:12.5px;line-height:1.55}
+body.sim-landscape #picker{padding:16px 20px;border-radius:20px}
+body.sim-landscape #picker h2{font-size:20px;margin-bottom:12px}
+body.sim-landscape #choices{grid-template-columns:repeat(3,1fr);gap:10px}
+body.sim-landscape #choices label{display:flex;flex-direction:column;padding:10px 0}
+body.sim-landscape #choices span{height:clamp(72px,calc(var(--sim-h,100vw) - 210px),150px)}
+body.sim-landscape #choices span:before{width:auto;height:100%}
+body.sim-landscape #choices strong{align-self:center;font-size:16px;margin:4px 0 1px}
+body.sim-landscape #choices small{align-self:center;font-size:11px}
+body.sim-landscape #picker footer{margin-top:12px}
+body.sim-landscape #ui{--edge-l:max(14px,env(safe-area-inset-top));--edge-r:max(14px,env(safe-area-inset-bottom));--edge:var(--edge-l);--gap:10px}
+body.sim-landscape #ui header{left:var(--edge-l);padding:5px 7px;gap:6px;flex-direction:row}
+body.sim-landscape #ui nav{right:var(--edge-r);flex-direction:row;align-items:center;gap:8px}
+body.sim-landscape #ui nav button{height:34px;padding:0 10px}
+body.sim-landscape #ui #tools{flex-direction:row}
+body.sim-landscape #ui #tools button{width:32px;padding:0}
+body.sim-landscape #ui header>span,body.sim-landscape #ui header small,body.sim-landscape #ui #mini,body.sim-landscape #ui #place{display:none}
+body.sim-landscape #ui header b{font-size:18px}
+body.sim-landscape #ui #search{margin:0;width:auto;height:34px;padding:0 9px}
+body.sim-landscape #ui #stick{bottom:16px;left:calc(var(--edge-l) + 10px);width:88px;height:88px}
+body.sim-landscape #ui #stick div{width:34px;height:34px}
+body.sim-landscape #ui #controls,body.sim-landscape #ui:not(.walking) #controls{flex-direction:row;flex-wrap:nowrap;align-items:center;justify-content:flex-end;left:auto;right:var(--edge-r);bottom:14px;max-width:calc(var(--sim-w,100vh) - 130px);transform:none;gap:4px}
+body.sim-landscape #pad,body.sim-landscape #skills{gap:4px}
+body.sim-landscape #ui #controls button{padding:0 9px;flex-direction:row;height:34px;font-size:11.5px;border-radius:18px;background:#0a233bb3;min-width:0;flex-shrink:0}
+body.sim-landscape #ui #controls button:is(.active,:active){background:#fffdf0;color:#143443}
+body.sim-landscape #ui #controls #fold{position:static;width:34px;min-width:34px;height:34px;padding:0}
+body.sim-landscape #ui #controls.folded{right:var(--edge-r)}
+body.sim-landscape #ui #roomBar{bottom:auto;left:50%;right:auto;top:56px;transform:translateX(-50%);width:max-content}
+body.sim-landscape #ui #roomBar:not([hidden]){display:flex}
+body.sim-landscape #ui #roomBar button{min-width:48px;height:40px;padding:0 7px}
+body.sim-landscape #ui #tip{display:block;top:58px;font-size:11px}
+body.sim-landscape #ui.in-302 #tip{top:112px}
+body.pseudo-full #ui header.panel,body.pseudo-full #ui #mode,body.pseudo-full #ui #place,body.pseudo-full #ui #mini{display:none!important}
+body.pseudo-full #ui #tools{opacity:.9}
+body.sim-landscape.pseudo-full #ui #roomBar{top:12px}
+
+#schedule #seasons[aria-expanded=true]{background:var(--jade);color:white}
+#seasonMenu{display:block;top:calc(100% + 7px);left:-1px;width:min(260px,calc(100vw - 32px));padding:14px;overflow:auto;max-height:calc(100dvh - 174px)}
+#seasonMenu[hidden]{display:none}
+.seasonRow,.uniformGrid{display:grid;gap:5px;grid-template-columns:repeat(4,1fr)}
+.seasonRow{padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid #dce6dd}
+.uniformGrid{grid-template-columns:repeat(2,1fr)}
+#seasonMenu button[aria-pressed=false]{background:#e8efe9}
+#seasonMenu button:hover{box-shadow:inset 0 0 0 1px var(--jade)}
+#seasonMenu [data-uniform]:not([data-uniform=auto])::before{content:'';width:14px;height:14px;border-radius:50%;background:linear-gradient(130deg,var(--sleeve) 43%,var(--cloth) 44%);box-shadow:0 0 0 1px #0002}
+[data-uniform=summer]{--sleeve:#141c32;--cloth:#fffdf7}
+[data-uniform=autumn]{--sleeve:#202126;--cloth:#ffda13}
+[data-uniform=winter]{--sleeve:#468e31;--cloth:#acf020}
+@media(pointer:coarse) and (orientation:landscape){#seasonMenu{max-height:calc(100dvh - 124px)}}
+body.sim-landscape #schedule{top:60px}
+body.sim-landscape :is(#seasonMenu,#scheduleMenu){max-height:calc(var(--sim-h,100vw) - 120px)}

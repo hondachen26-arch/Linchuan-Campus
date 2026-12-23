@@ -421,6 +421,7 @@ export function buildSurroundings(scene, plan) {
     const t = i / 17
     pushT(-182 - t * 110, 315 - t * 412, 8.0 + rnd() * 2.2)  // Outer west river bank
   }
+  let setSeason=()=>{}
   if (bTrees.length) {
     const tTrunks = new T.InstancedMesh(new T.CylinderGeometry(0.16, 0.26, 1, 7), new T.MeshLambertMaterial({ color: 0x4d3b2c }), bTrees.length)
     const tCrowns = new T.InstancedMesh(new T.IcosahedronGeometry(1, 1), new T.MeshLambertMaterial({ color: 0xffffff }), bTrees.length * 3)
@@ -438,10 +439,17 @@ export function buildSurroundings(scene, plan) {
         tCrowns.setColorAt(i * 3 + k, col.setHex(greens[(i + k) % greens.length]))
       })
     })
+    setSeason=season=>{
+      const colors=season==='autumn'?[0xf7b90c,0xe89711,0xffdf38,0xfcca1d]:
+        season==='winter'?[0xe2edf8,0xffffff,0xbecfe5,0xf5fbff]:greens
+      for(let i=0;i<tCrowns.count;i++)tCrowns.setColorAt(i,col.setHex(colors[(Math.floor(i/3)+i%3)%4]))
+      tCrowns.instanceColor.needsUpdate=true
+    }
     group.add(tTrunks, tCrowns)
   }
 
   return {
+    setSeason,
     setTheme(i) {
       uNight.value = i === 2 ? 1.0 : i === 1 ? 0.28 : 0.0
       lbMat.emissiveIntensity = i === 2 ? 0.78 : i === 1 ? 0.35 : 0.12

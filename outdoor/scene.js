@@ -1,16 +1,59 @@
 import {Reflector} from 'three/addons/objects/Reflector.js'
 import * as T from 'three'
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
+import {decodeLCP3,isLCP3} from './model-codec.js'
 import {campusStudents} from './avatar.js'
 import {buildClassrooms} from './classrooms.js'
 import {buildHall} from './hall.js'
 import {buildSurroundings} from './surroundings.js'
-export async function unpack(s){
+async function saveCachedModel(url,cacheName,chunks){
+ if(!url||!chunks.length)return
+ try{
+  const blob=new Blob(chunks,{type:'application/octet-stream'})
+  if(window.caches){
+   const cache=await caches.open(cacheName)
+   const abs=new URL(url,location.href).href
+   const keys=await cache.keys()
+   await Promise.all(keys.filter(k=>k.url.includes('campus.bin')&&k.url!==abs).map(k=>cache.delete(k)))
+   await cache.put(url,new Response(blob,{headers:{'Content-Type':'application/octet-stream','Content-Length':String(blob.size)}}))
+   return
+  }
+ }catch{}
+ try{
+  const buf=await new Blob(chunks).arrayBuffer()
+  const r=indexedDB.open('linchuan-campus-idb',1)
+  r.onupgradeneeded=()=>{r.result.createObjectStore('models')}
+  r.onsuccess=()=>{
+   const tx=r.result.transaction('models','readwrite'),store=tx.objectStore('models')
+   store.clear();store.put(buf,url)
+  }
+ }catch{}
+}
+export async function unpack(s,onProgress){
  if(typeof s!=='string'){
   const response=await s
   if(!response.ok)throw Error('Model download failed')
-  return new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+  const fromCache=!!window.__campusHit
+  if(fromCache)return new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+  const total=Number(response.headers.get('content-length'))||(typeof modelBytes==='number'?modelBytes:0)
+  let stream=response.body
+  if(typeof TransformStream!=='undefined'&&stream){
+   let loaded=0,last=0
+   const chunks=[]
+   stream=stream.pipeThrough(new TransformStream({
+    transform(chunk,controller){
+     chunks.push(chunk.slice())
+     loaded+=chunk.byteLength
+     const now=performance.now()
+     if(onProgress&&(now-last>50||loaded===total)){last=now;onProgress(loaded,total)}
+     controller.enqueue(chunk)
+    },
+    flush(){
+     if(window.__campusUrl)saveCachedModel(window.__campusUrl,window.__campusCache||'linchuan-campus-v1',chunks)
+    }
+   }))
+  }
+  return new Response(stream.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
  }
  const bytes=Uint8Array.from(atob(s),ch=>ch.charCodeAt(0))
  return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
@@ -83,6 +126,7 @@ function buildingLevels(scene,buildings){
   for(const {geometry:g,material:m} of parts){
    if(/楼梯不锈钢|不锈钢栏杆|楼梯踢面|楼梯防滑条|楼梯侧帮|梯间墙裙|楼梯间陶砖隔墙|教室内墙|教室门木|教室地砖|讲台台阶|深灰金属/.test(m.name))continue
    const {position:p,normal:n}=g.attributes,index=g.index.array
+   const nArr=n.array,nScale=n.normalized?1/127:1
    const ids=new Int32Array(p.count).fill(-1)
    const rgb=m.color.toArray()
    if(/玻璃|浅窗/.test(m.name)){rgb[0]+=.03;rgb[1]+=.045;rgb[2]+=.06}
@@ -90,7 +134,7 @@ function buildingLevels(scene,buildings){
     if(ids[i]<0){
      ids[i]=positions.length/3
      positions.push(p.getX(i),p.getY(i),p.getZ(i))
-     normals.push(n.getX(i),n.getY(i),n.getZ(i))
+     normals.push(nArr[i*3]*nScale,nArr[i*3+1]*nScale,nArr[i*3+2]*nScale)
      colors.push(...rgb)
     }
     return ids[i]
@@ -127,7 +171,7 @@ function buildingLevels(scene,buildings){
  }
 }
 
-export async function makeScene(canvas){
+export async function makeScene(canvas,onStage){
  const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'})
  renderer.toneMapping=T.ACESFilmicToneMapping
  renderer.toneMappingExposure=1.05
@@ -135,25 +179,45 @@ export async function makeScene(canvas){
  renderer.shadowMap.type=T.PCFSoftShadowMap
  renderer.shadowMap.autoUpdate=false
  const scene=new T.Scene(),camera=new T.PerspectiveCamera(49,1,.15,2200)
- const root=(await new GLTFLoader().parseAsync(await unpack(dataGLB),'')).scene
- root.updateMatrixWorld()
+ const fromCache=!!window.__campusHit
+ if(!fromCache)onStage?.('download',0,typeof modelBytes==='number'?modelBytes:0)
+ const raw=await unpack(dataGLB,(loaded,total)=>onStage?.('download',loaded,total))
+ if(!isLCP3(raw))throw new Error('Unsupported campus model format')
+ if(!window.__campusHit){
+  onStage?.('build')
+  await new Promise(r=>requestAnimationFrame(r))
+ }
+ const decoded=decodeLCP3(raw)
  const sun=new T.DirectionalLight(),hemi=new T.HemisphereLight()
  sun.target.position.set(0,0,105)
  scene.add(sun,sun.target,hemi)
  sun.castShadow=true
- const sr=innerWidth>800?3072:1536
+ const sr=innerWidth>800?2048:1536
  sun.shadow.mapSize.set(sr,sr)
  Object.assign(sun.shadow.camera,{left:-388,right:388,top:370,bottom:-370,near:10,far:1500})
  sun.shadow.camera.updateProjectionMatrix()
  sun.shadow.normalBias=.11
  sun.shadow.bias=-.00012
  let lake,mirror
- const closeDetails=[],batches=new Map(),surfaces=[],buildings=[],pillars=[],lamps=new Set(),time={value:0},evening={value:0}
- root.traverse(o=>{
-  if(!o.isMesh)return
-  const id=o.userData.layout_id||'',n=o.material.name
-  const porch=id==='HALL'&&/白模|浅灰|米白石材|礼堂石柱/.test(n)
-  const m=porch?o.material.clone():o.material
+ const closeDetails=[],surfaces=[],buildings=[],pillars=[],lamps=new Set(),time={value:0},evening={value:0}
+ for(const [x0,y0,z0,x1,y1,z1] of decoded.pillars)pillars.push(new T.Box3(new T.Vector3(x0,y0,z0),new T.Vector3(x1,y1,z1)))
+ let netTex=null
+ if(decoded.netBytes){
+  const blobUrl=URL.createObjectURL(new Blob([decoded.netBytes],{type:decoded.netMime||'image/png'}))
+  const img=new Image()
+  netTex=new T.Texture(img)
+  netTex.flipY=false;netTex.wrapS=netTex.wrapT=T.RepeatWrapping;netTex.colorSpace=T.SRGBColorSpace
+  img.onload=()=>{netTex.needsUpdate=true;URL.revokeObjectURL(blobUrl)}
+  img.src=blobUrl
+ }
+ const mats=decoded.mats.map(info=>{
+  const n=info.name,porch=!!info.porch
+  const m=new T.MeshStandardMaterial({name:n,roughness:info.rough,metalness:info.metal})
+  m.color.setRGB(info.color[0],info.color[1],info.color[2])
+  if(n==='菱形球网'){
+   m.transparent=true;m.opacity=info.opacity
+   if(netTex)m.map=netTex
+  }
   m.side=n==='菱形球网'?T.DoubleSide:T.FrontSide;m.roughness=n==='黑花岗岩'?.38:n==='汉白玉'?.68:.93
   if(n==='菱形球网'){m.depthWrite=false;m.forceSinglePass=true}
   if(n==='楼梯不锈钢'||n==='不锈钢栏杆'){m.roughness=.24;m.metalness=.35}
@@ -165,7 +229,9 @@ export async function makeScene(canvas){
   if(n==='若士楼地砖'){m.emissive=new T.Color(0x2a261e);m.emissiveIntensity=.22;m.roughness=.38;m.metalness=.06;m.side=T.DoubleSide}
   if(/窗灯|灯罩|礼堂檐灯/.test(n))lamps.add(m)
   const isWater=n.includes('水面')
+  let cacheKey=''
   if(porch||isWater||/灰白幕墙|红叶绿篱|陶砖|砖红|铺装|场地|草坪|玻璃|浅窗|窗灯|礼堂绿玻|走廊内墙|教室地砖|若士楼地砖|礼堂米黄石/.test(n)){
+   cacheKey=isWater?'water':porch?'hall-stone':n.includes('幕墙')?'curtain':n.includes('绿篱')?'hedge':n==='礼堂绿玻'?'hall-glass':n==='走廊内墙'?'corridor':/玻璃|窗灯|浅窗|翠绿玻璃/.test(n)?'glass':n==='教室地砖'?'tile60':n==='若士楼地砖'?'tile80':n==='礼堂米黄石'?'hall-seam':n.includes('铺装')?'pave':/场地|草坪/.test(n)?'turf':'brick'
    m.onBeforeCompile=shader=>{
     shader.uniforms.clockTime=time;shader.uniforms.evening=evening
     shader.vertexShader='varying vec3 wp;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n wp=position;')
@@ -221,33 +287,27 @@ export async function makeScene(canvas){
     :'diffuseColor.rgb*=.92+.1*grain+.03*sin(wp.y*32.);'
     shader.fragmentShader='varying vec3 wp; uniform float clockTime,evening;\n'+shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n'+noise+style)
    }
-   m.customProgramCacheKey=()=>porch?'hall-stone':n
+   m.customProgramCacheKey=()=>cacheKey
   }
-  const g=o.geometry.clone().applyMatrix4(o.matrixWorld)
-  if(/廊柱|架空柱|高架立柱/.test(o.name)){g.computeBoundingBox();pillars.push(g.boundingBox.clone())}
-  for(const key in g.attributes)if(!['normal','position'].includes(key)&&!(n==='菱形球网'&&key==='uv'))g.deleteAttribute(key)
-  // Do not batch the small inscriptions together with distant walls of the same colour.
-  const range=/羽球网|餐桌枫木|餐厅钢架|方格吊顶|柱脚瓷砖|球线|网架钢|球柱/.test(n)?95:/POLICE|光 荣 榜|习近平|临川第一中学$/.test(o.name)?48:/校训金字|校徽绛红|铜字|花瓣/.test(n)||/^[不忘初心]$/.test(o.name)?105
-    :/瓦楞/.test(n)?125:/花簇|芦苇|红檵木|红叶石楠|溪岸灌木|金叶女贞|连廊灌木|连廊红檵木/.test(n)?140:/校界栏杆|礼堂檐灯/.test(n)||o.name.includes('中央栏杆竖档')?165:0
-  if(n==='校界栏杆'){
-   for(const section of railSections(g)){
-    const mesh=new T.Mesh(section,m)
-    mesh.receiveShadow=true
-    closeDetails.push({mesh,range})
-    scene.add(mesh)
-   }
-   return
-  }
-  const key=n+'|'+id+'|'+range
-  if(!batches.has(key))batches.set(key,{m,id,range,geos:[]})
-  batches.get(key).geos.push(g)
+  return m
  })
- for(const {m,id,range,geos} of batches.values()){
-  const mesh=new T.Mesh(geos.length===1?geos[0]:mergeGeometries(geos),m)
-  if(range){
-   mesh.geometry.computeBoundingBox()
+ for(const b of decoded.batches){
+  const m=mats[b.m],id=b.id,range=b.r
+  const g=new T.BufferGeometry()
+  g.setAttribute('position',new T.BufferAttribute(b.pos,3))
+  g.setAttribute('normal',new T.Int8BufferAttribute(b.norm,3,true))
+  if(b.uv)g.setAttribute('uv',new T.BufferAttribute(b.uv,2))
+  g.setIndex(new T.BufferAttribute(b.idx,1))
+  g.computeBoundingBox()
+  g.computeBoundingSphere()
+  const mesh=new T.Mesh(g,m)
+  if(b.rail){
+   mesh.receiveShadow=true
    closeDetails.push({mesh,range})
+   scene.add(mesh)
+   continue
   }
+  if(range)closeDetails.push({mesh,range})
   if(m.name==='湖水面'){
    lake=mesh
    mirror=lakeMirror(mesh.geometry,time)
@@ -309,7 +369,8 @@ export async function makeScene(canvas){
  const box=new T.BoxGeometry()
  const surroundings=buildSurroundings(scene,plan),cityGround=new T.Color(0xd7dfda)
  const moves=[]
- const students=campusStudents(scene,camera,frustum)
+ const wardrobe=[]
+ const students=campusStudents(scene,camera,frustum,wardrobe)
  // All 14 cars use the same six parts. One instance buffer also serves the mirror.
  const cars=new T.InstancedMesh(box,new T.MeshLambertMaterial(),14*6)
  const part=new T.Object3D(),car=new T.Object3D(),paint=new T.Color()
@@ -378,60 +439,67 @@ export async function makeScene(canvas){
    ['#183623','#265232','#3c723e','#5b924e'],
    ['#3a5b24','#557e2e','#7ba33b','#a5c653'], // weeping willow (垂柳)
   ]
-  palettes.forEach((pal,q)=>{
-   const ox=(q%3)*cw,oy=Math.floor(q/3)*ch,cx=ox+cw/2
-   if(q===4){
-    // Natural rounded weeping willow dome with wispy short trailing fronds (trunk stays visible below).
-    ac.strokeStyle='#4c3a2a';ac.lineCap='round'
-    for(const [dx,dy,w] of [[0,-165,10],[-62,-130,7],[65,-128,7],[-104,-82,5],[106,-84,5]]){
-     ac.lineWidth=w;ac.beginPath();ac.moveTo(cx,oy+472);ac.quadraticCurveTo(cx+dx*.4,oy+472+dy*.62,cx+dx,oy+318+dy*.45);ac.stroke()
+  const crownSeed=s
+  function paintCrowns(colors){
+   ac.clearRect(0,0,1024,1024)
+   s=crownSeed
+   palettes.forEach((natural,q)=>{
+    const pal=colors||natural
+    const ox=(q%3)*cw,oy=Math.floor(q/3)*ch,cx=ox+cw/2
+    if(q===4){
+     // Natural rounded weeping willow dome with wispy short trailing fronds (trunk stays visible below).
+     ac.strokeStyle='#4c3a2a';ac.lineCap='round'
+     for(const [dx,dy,w] of [[0,-165,10],[-62,-130,7],[65,-128,7],[-104,-82,5],[106,-84,5]]){
+      ac.lineWidth=w;ac.beginPath();ac.moveTo(cx,oy+472);ac.quadraticCurveTo(cx+dx*.4,oy+472+dy*.62,cx+dx,oy+318+dy*.45);ac.stroke()
+     }
+     // Rounded leafy upper crown dome (oy+55..oy+325)
+     for(let j=0;j<280;j++){
+      const a=rnd()*Math.PI*2,rad=Math.pow(rnd(),.58)
+      const lx=cx+Math.cos(a)*rad*(cw*.42)+(rnd()-.5)*16
+      const ly=oy+192+Math.sin(a)*rad*128+(rnd()-.5)*14
+      if(ly>oy+332||ly<oy+48||lx<ox+18||lx>ox+cw-18)continue
+      const tier=Math.min(3,Math.max(0,Math.floor((1-(ly-oy)/345)*3.4+rnd()*.9)))
+      ac.fillStyle=pal[tier]
+      ac.save();ac.translate(lx,ly);ac.rotate(rnd()*Math.PI)
+      ac.beginPath();ac.ellipse(0,0,10+rnd()*14,5+rnd()*8,0,0,Math.PI*2);ac.fill();ac.restore()
+     }
+     // Delicate short draping willow shoots hanging just below the crown edge
+     for(let j=0;j<42;j++){
+      const sx=ox+34+rnd()*(cw-68)
+      const dist=Math.abs(sx-cx)/(cw*.44)
+      if(dist>1)continue
+      const topY=oy+158+dist*dist*68+rnd()*36
+      const len=65+rnd()*60
+      const sway=(rnd()-.5)*14
+      ac.strokeStyle=pal[Math.min(3,Math.floor(rnd()*3.2))]
+      ac.lineWidth=1.8+rnd()*1.0
+      ac.beginPath();ac.moveTo(sx,topY);ac.quadraticCurveTo(sx+sway,topY+len*.55,sx+sway*.5,Math.min(oy+362,topY+len));ac.stroke()
+      for(let k=0;k<7;k++){
+       const tt=k/6,lx=sx+sway*tt*(1-tt*.3),ly=topY+len*tt
+       if(ly>oy+362)break
+       ac.fillStyle=pal[Math.min(3,Math.max(0,Math.floor((1-tt)*2.2+rnd()*1.5)))]
+       ac.beginPath();ac.ellipse(lx+(rnd()-.5)*4,ly,3.5+rnd()*3.0,5.0+rnd()*4.0,(rnd()-.5)*.5,0,Math.PI*2);ac.fill()
+      }
+     }
+     return
     }
-    // Rounded leafy upper crown dome (oy+55..oy+325)
-    for(let j=0;j<280;j++){
-     const a=rnd()*Math.PI*2,rad=Math.pow(rnd(),.58)
-     const lx=cx+Math.cos(a)*rad*(cw*.42)+(rnd()-.5)*16
-     const ly=oy+192+Math.sin(a)*rad*128+(rnd()-.5)*14
-     if(ly>oy+332||ly<oy+48||lx<ox+18||lx>ox+cw-18)continue
-     const tier=Math.min(3,Math.max(0,Math.floor((1-(ly-oy)/345)*3.4+rnd()*.9)))
+    ac.strokeStyle='#4a3728';ac.lineCap='round'
+    for(const [dx,dy,w] of [[0,-165,11],[-68,-115,7],[72,-120,7],[-105,-58,5],[102,-65,5],[-34,-210,5],[38,-205,5]]){
+     ac.lineWidth=w;ac.beginPath();ac.moveTo(cx,oy+472);ac.quadraticCurveTo(cx+dx*.4,oy+472+dy*.6,cx+dx,oy+300+dy*.6);ac.stroke()
+    }
+    for(let j=0;j<420;j++){
+     const a=rnd()*Math.PI*2,rad=Math.pow(rnd(),.60)
+     const lx=cx+Math.cos(a)*rad*(cw*.42)+(rnd()-.5)*22
+     const ly=oy+212+Math.sin(a)*rad*175+(rnd()-.5)*20
+     if(ly>oy+408||ly<oy+26||lx<ox+18||lx>ox+cw-18)continue
+     const tier=Math.min(3,Math.max(0,Math.floor((1-(ly-oy)/430)*3.4+rnd()*.95)))
      ac.fillStyle=pal[tier]
      ac.save();ac.translate(lx,ly);ac.rotate(rnd()*Math.PI)
-     ac.beginPath();ac.ellipse(0,0,10+rnd()*14,5+rnd()*8,0,0,Math.PI*2);ac.fill();ac.restore()
+     ac.beginPath();ac.ellipse(0,0,11+rnd()*18,6+rnd()*11,0,0,Math.PI*2);ac.fill();ac.restore()
     }
-    // Delicate short draping willow shoots hanging just below the crown edge
-    for(let j=0;j<42;j++){
-     const sx=ox+34+rnd()*(cw-68)
-     const dist=Math.abs(sx-cx)/(cw*.44)
-     if(dist>1)continue
-     const topY=oy+158+dist*dist*68+rnd()*36
-     const len=65+rnd()*60
-     const sway=(rnd()-.5)*14
-     ac.strokeStyle=pal[Math.min(3,Math.floor(rnd()*3.2))]
-     ac.lineWidth=1.8+rnd()*1.0
-     ac.beginPath();ac.moveTo(sx,topY);ac.quadraticCurveTo(sx+sway,topY+len*.55,sx+sway*.5,Math.min(oy+362,topY+len));ac.stroke()
-     for(let k=0;k<7;k++){
-      const tt=k/6,lx=sx+sway*tt*(1-tt*.3),ly=topY+len*tt
-      if(ly>oy+362)break
-      ac.fillStyle=pal[Math.min(3,Math.max(0,Math.floor((1-tt)*2.2+rnd()*1.5)))]
-      ac.beginPath();ac.ellipse(lx+(rnd()-.5)*4,ly,3.5+rnd()*3.0,5.0+rnd()*4.0,(rnd()-.5)*.5,0,Math.PI*2);ac.fill()
-     }
-    }
-    return
-   }
-   ac.strokeStyle='#4a3728';ac.lineCap='round'
-   for(const [dx,dy,w] of [[0,-165,11],[-68,-115,7],[72,-120,7],[-105,-58,5],[102,-65,5],[-34,-210,5],[38,-205,5]]){
-    ac.lineWidth=w;ac.beginPath();ac.moveTo(cx,oy+472);ac.quadraticCurveTo(cx+dx*.4,oy+472+dy*.6,cx+dx,oy+300+dy*.6);ac.stroke()
-   }
-   for(let j=0;j<420;j++){
-    const a=rnd()*Math.PI*2,rad=Math.pow(rnd(),.60)
-    const lx=cx+Math.cos(a)*rad*(cw*.42)+(rnd()-.5)*22
-    const ly=oy+212+Math.sin(a)*rad*175+(rnd()-.5)*20
-    if(ly>oy+408||ly<oy+26||lx<ox+18||lx>ox+cw-18)continue
-    const tier=Math.min(3,Math.max(0,Math.floor((1-(ly-oy)/430)*3.4+rnd()*.95)))
-    ac.fillStyle=pal[tier]
-    ac.save();ac.translate(lx,ly);ac.rotate(rnd()*Math.PI)
-    ac.beginPath();ac.ellipse(0,0,11+rnd()*18,6+rnd()*11,0,0,Math.PI*2);ac.fill();ac.restore()
-   }
-  })
+   })
+  }
+  paintCrowns()
   const treeTex=new T.CanvasTexture(atlas);treeTex.colorSpace=T.SRGBColorSpace;treeTex.anisotropy=4
   const leafMat=new T.MeshLambertMaterial({map:treeTex,alphaTest:.40,side:T.DoubleSide,vertexColors:true})
   leafMat.shadowSide=T.DoubleSide
@@ -519,7 +587,24 @@ export async function makeScene(canvas){
   foliage.receiveShadow=trunks.receiveShadow=sleeves.receiveShadow=true
   cover.visible=false
   scene.add(trunks,sleeves,foliage,shadows,cover)
-  return {leafMat,topMat,cover,shadows}
+  // Keep canopy geometry and all wind animation unchanged across seasons.
+  const original=cover.instanceColor.array.slice()
+  const colors={autumn:['#ae6415','#e69a12','#ffd134','#ffed87'],winter:['#9cb4c8','#c4d7e5','#eaf4fe','#ffffff']}
+  let current
+  function setSeason(season){
+   const palette=colors[season]
+   if(current===palette)return
+   current=palette
+   paintCrowns(palette)
+   treeTex.needsUpdate=true
+   if(!palette)cover.instanceColor.array.set(original)
+   else for(let i=0;i<n;i++){
+    tint.set(palette[2+i%2])
+    cover.setColorAt(i,tint)
+   }
+   cover.instanceColor.needsUpdate=true
+  }
+  return {leafMat,topMat,cover,shadows,setSeason}
  }
  const forest=buildForest(plan.tree_list)
  const classrooms=buildClassrooms(scene,plan.classrooms,pillars)
@@ -617,8 +702,29 @@ export async function makeScene(canvas){
    renderer.shadowMap.needsUpdate=true
  }
  light(0)
- return {scene,camera,renderer,buildings,surfaces,pillars,classrooms,hall,light,draw(t,walking=false,dt=.016,player=null){
-   ground.material.color.set(0x7d9978).lerp(cityGround,T.MathUtils.smoothstep(camera.position.y,70,345)*(1-evening.value))
+ // Match only planted surfaces. Signs, painted courts and tracks keep their own finish.
+ const planting=[]
+ for(const m of mats){
+  const lawn=/^(场地|草坪|庭院草坪)$/.test(m.name)
+  const tree=/^香樟/.test(m.name)
+  if(lawn||tree||/花坛深绿|连廊灌木深|溪岸灌木|溪岸芦苇|金叶女贞|绿篱/.test(m.name)){
+   planting.push({m,original:m.color.clone(),autumn:lawn?0xc19a50:tree?0xffc32e:0xb68724,
+    winter:lawn?0xd8e3eb:tree?0xf7fbff:0xc3d5df})
+  }
+ }
+ let groundTint=0x7d9978
+ function setSeason(season){
+  forest.setSeason?.(season)
+  surroundings.setSeason(season)
+  groundTint=season==='winter'?0xc6d3dd:season==='autumn'?0xad905d:0x7d9978
+  for(const item of planting){
+   if(item[season])item.m.color.setHex(item[season])
+   else item.m.color.copy(item.original)
+  }
+  if(mirror)mirror.forceUpdate=true
+ }
+ return {wardrobe,setSeason,scene,camera,renderer,buildings,surfaces,pillars,classrooms,hall,light,draw(t,walking=false,dt=.016,player=null){
+   ground.material.color.set(groundTint).lerp(cityGround,T.MathUtils.smoothstep(camera.position.y,70,345)*(1-evening.value))
    scene.fog.density=scene.fog.base*Math.min(1,700/Math.max(700,camera.position.y*1.32))
    const near=walking?.06:Math.max(.12,camera.position.y*.034)
    if(camera.near!==near){camera.near=near;camera.updateProjectionMatrix()}
