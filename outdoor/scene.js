@@ -6,6 +6,7 @@ import {campusStudents} from './avatar.js'
 import {buildClassrooms} from './classrooms.js'
 import {buildHall} from './hall.js'
 import {buildSurroundings} from './surroundings.js'
+import {makeSnow} from './snow.js'
 async function saveCachedModel(url,cacheName,chunks){
  if(!url||!chunks.length)return
  try{
@@ -712,8 +713,13 @@ export async function makeScene(canvas,onStage){
     winter:lawn?0xd8e3eb:tree?0xf7fbff:0xc3d5df})
   }
  }
- let groundTint=0x7d9978
+ let groundTint=0x7d9978,snow
  function setSeason(season){
+  if(season==='winter'&&!snow){
+   snow=makeSnow(renderer,buildings,time,evening)
+   scene.add(snow)
+  }
+  if(snow)snow.visible=season==='winter'
   forest.setSeason?.(season)
   surroundings.setSeason(season)
   groundTint=season==='winter'?0xc6d3dd:season==='autumn'?0xad905d:0x7d9978

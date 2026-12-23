@@ -7,6 +7,21 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  const errors=[]
  p.on('pageerror',e=>{errors.push(e.message);console.log(e.stack.slice(0,300))})
  p.on('console',m=>{if(m.type()==='error')console.log(m.text().slice(0,350))})
+ // Observe the actual snow draw calls and animation clock without exposing game internals.
+ await p.addInitScript(()=>{
+  const gl=WebGL2RenderingContext.prototype,draw=gl.drawArrays
+  const clocks=new WeakMap()
+  window.snowFrames=0
+  gl.drawArrays=function(mode,...args){
+   if(mode===this.POINTS){
+    const program=this.getParameter(this.CURRENT_PROGRAM)
+    if(!clocks.has(program))clocks.set(program,this.getUniformLocation(program,'time'))
+    const clock=clocks.get(program)
+    if(clock){window.snowFrames++;window.snowTime=this.getUniform(program,clock)}
+   }
+   return draw.call(this,mode,...args)
+  }
+ })
  await p.goto(require('node:url').pathToFileURL('../build/outdoor/漫游临川一中.html').href)
  await p.waitForSelector('#load',{state:'detached',timeout:50000})
  const shot=async name=>{await p.waitForTimeout(850);await p.screenshot({path:'../build/outdoor/'+name+'.jpg',quality:93});console.log(name)}
@@ -18,7 +33,22 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  const radar=()=>p.locator('#radar').evaluate(c=>c.toDataURL())
  const green=await radar()
  await season('autumn');await outfit('autumn');await shot('autumn');assert.notEqual(green,await radar())
- await season('winter');await outfit('winter');await shot('winter');await season('summer');assert.equal(green,await radar());await season('winter')
+ assert.equal(await p.evaluate(()=>snowFrames),0)
+ await season('winter');await outfit('winter');await shot('winter')
+ const snowTime=()=>p.evaluate(()=>window.snowTime)
+ await p.waitForFunction(t=>window.snowTime>t,await snowTime())
+ await p.keyboard.press('p')
+ const frozen=await snowTime()
+ await p.waitForTimeout(350)
+ assert.equal(await snowTime(),frozen)
+ await p.keyboard.press('p')
+ await p.waitForFunction(t=>window.snowTime>t,frozen)
+ await season('summer');assert.equal(green,await radar())
+ const frames=await p.evaluate(()=>snowFrames)
+ await p.waitForTimeout(350)
+ assert.equal(await p.evaluate(()=>snowFrames),frames)
+ await season('winter')
+ await p.waitForFunction(n=>snowFrames>n,frames)
  await uniform('summer');await season('autumn');await outfit('summer')
  await uniform('auto');await outfit('autumn')
  await p.click('#walk');await p.click('#depart');await p.waitForTimeout(900);await p.keyboard.press('c')
